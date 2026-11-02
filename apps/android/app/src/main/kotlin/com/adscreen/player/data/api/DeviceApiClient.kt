@@ -1,0 +1,258 @@
+package com.adscreen.player.data.api
+
+import com.adscreen.player.data.model.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
+
+class DeviceApiClient(
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun claim(serverUrl: String, pairingCode: String, appVersion: String): Result<ClaimResponse> =
+        withContext(Dispatchers.IO) {
+            try {
+                val reqBody = json.encodeToString(
+                    ClaimRequest(
+                        pairingCode = pairingCode,
+                        appVersion = appVersion,
+                        hardwareInfo = mapOf("os" to "Android", "sdk" to android.os.Build.VERSION.SDK_INT.toString())
+                    )
+                ).toRequestBody(jsonMediaType)
+
+                val request = Request.Builder()
+                    .url("${serverUrl.trimEnd('/')}/api/v1/device/claim")
+                    .post(reqBody)
+                    .build()
+
+                val response = client.newCall(request).execute()
+                val bodyStr = response.body?.string() ?: ""
+
+                if (response.isSuccessful) {
+                    val claimResp = json.decodeFromString<ClaimResponse>(bodyStr)
+                    Result.success(claimResp)
+                } else {
+                    Result.failure(Exception("Claim failed (${response.code}): $bodyStr"))
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    sealed class ManifestResult {
+        data class Success(val manifest: ManifestResponse, val etag: String) : ManifestResult()
+        object NotModified : ManifestResult()
+        data class Error(val exception: Throwable) : ManifestResult()
+    }
+
+    suspend fun fetchManifest(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String,
+        lastEtag: String?
+    ): ManifestResult = withContext(Dispatchers.IO) {
+        try {
+            val reqBuilder = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/device/manifest")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+
+            if (!lastEtag.isNullOrBlank()) {
+                reqBuilder.header("If-None-Match", lastEtag)
+            }
+
+            val response = client.newCall(reqBuilder.build()).execute()
+
+            if (response.code == 304) {
+                return@withContext ManifestResult.NotModified
+            }
+
+            val bodyStr = response.body?.string() ?: ""
+            if (response.isSuccessful) {
+                val manifest = json.decodeFromString<ManifestResponse>(bodyStr)
+                val etag = response.header("ETag") ?: ""
+                ManifestResult.Success(manifest, etag)
+            } else {
+                ManifestResult.Error(Exception("Manifest fetch error (${response.code}): $bodyStr"))
+            }
+        } catch (e: Exception) {
+            ManifestResult.Error(e)
+        }
+    }
+
+    suspend fun heartbeat(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String,
+        heartbeatReq: HeartbeatRequest
+    ): Result<HeartbeatResponse> = withContext(Dispatchers.IO) {
+        try {
+            val reqBody = json.encodeToString(heartbeatReq).toRequestBody(jsonMediaType)
+            val request = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/device/heartbeat")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+                .post(reqBody)
+                .build()
+
+            val response = client.newCall(request).execute()
+            val bodyStr = response.body?.string() ?: ""
+
+            if (response.isSuccessful) {
+                Result.success(json.decodeFromString<HeartbeatResponse>(bodyStr))
+            } else {
+                Result.failure(Exception("Heartbeat failed (${response.code}): $bodyStr"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchCommands(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String
+    ): Result<List<CommandItem>> = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/device/commands")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+                .get()
+                .build()
+
+            val response = client.newCall(request).execute()
+            val bodyStr = response.body?.string() ?: ""
+
+            if (response.isSuccessful) {
+                val listResp = json.decodeFromString<CommandsListResponse>(bodyStr)
+                Result.success(listResp.commands)
+            } else {
+                Result.failure(Exception("Fetch commands failed (${response.code}): $bodyStr"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun ackCommand(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String,
+        commandId: String,
+        status: String,
+        resultMessage: String?
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val reqBody = json.encodeToString(CommandAckRequest(status, resultMessage)).toRequestBody(jsonMediaType)
+            val request = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/device/commands/$commandId/ack")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+                .post(reqBody)
+                .build()
+
+            val response = client.newCall(request).execute()
+            if (response.isSuccessful) {
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception("Ack failed (${response.code})"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendEventsBatch(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String,
+        batch: EventsBatchRequest
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val reqBody = json.encodeToString(batch).toRequestBody(jsonMediaType)
+            val request = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/device/events")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+                .post(reqBody)
+                .build()
+
+            val response = client.newCall(request).execute()
+            if (response.isSuccessful) {
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception("Events post failed (${response.code})"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchPinPolicy(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String
+    ): Result<PinPolicyResponse> = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/device/pin-policy")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+                .get()
+                .build()
+
+            val response = client.newCall(request).execute()
+            val bodyStr = response.body?.string() ?: ""
+
+            if (response.isSuccessful) {
+                Result.success(json.decodeFromString<PinPolicyResponse>(bodyStr))
+            } else {
+                Result.failure(Exception("PIN policy failed (${response.code}): $bodyStr"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchMediaSignedUrl(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String,
+        mediaId: String?,
+        storagePath: String?
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val reqBody = json.encodeToString(MediaUrlRequest(mediaId, storagePath)).toRequestBody(jsonMediaType)
+            val request = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/device/media-url")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+                .post(reqBody)
+                .build()
+
+            val response = client.newCall(request).execute()
+            val bodyStr = response.body?.string() ?: ""
+
+            if (response.isSuccessful) {
+                val resp = json.decodeFromString<MediaUrlResponse>(bodyStr)
+                Result.success(resp.downloadUrl)
+            } else {
+                Result.failure(Exception("Media URL fetch failed (${response.code}): $bodyStr"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}
