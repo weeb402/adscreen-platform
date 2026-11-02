@@ -1,0 +1,2 @@
+-- Development seed data for local testing (AdScreen Platform)
+-- Real migrations belong in supabase/migrations/
