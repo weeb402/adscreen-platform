@@ -19,7 +19,7 @@ Classification legend:
 | **CI Automation** | **[A]** | `.github/workflows/ci.yml` defining Web App CI (lint, typecheck, build), Android CI (unit test, assembleDebug), and DB schema check. |
 | **Web App Shell (Placeholder)** | **[A]** | Next.js 15 App Router + TypeScript + Tailwind CSS placeholder boots cleanly, typechecked (`tsc --noEmit`), linted (`eslint .`), and compiled (`next build`). |
 | **Android Player Project** | **[A]** | Android project scaffolded with Kotlin 2.0.21, AGP 8.7.3, compileSdk 35, minSdk 26. Unit test passed (`testDebugUnitTest` 24/24 tasks). Debug APK assembled (`assembleDebug` generated `app-debug.apk` 9.4MB). |
-| **Database Migrations & RLS** | **[B]** | Schema structure and config mapped in `supabase/config.toml` & `supabase/seed.sql`. Migrations and pgTAP RLS tests to be implemented in Phase 1. |
+| **Database Migrations & RLS** | **[A]** | Migrations `20261102000001_initial_schema.sql` and `20261102000002_manifest_resolver_and_storage.sql` applied cleanly from empty DB. All 11 RLS and resolver test suites passed. |
 | **Device Kiosk (Device Owner)** | **[C]** | Architecture and provisioning doc ready; requires physical device or emulator provisioning via `adb shell dpm set-device-owner` (scheduled for Phase 7). |
 | **FCM Push Notification** | **[C]** | Requires Firebase service account credentials for push dispatch; fallback polling supported without FCM (scheduled for Phase 8). |
 | **Windows / iOS Player** | **[D]** | Explicitly out of scope for Android-first MVP (tracked in Section 13 for future phases). |
@@ -43,3 +43,9 @@ Classification legend:
 5. **Android Debug APK Assembly (`./gradlew assembleDebug`):**
    - Command: `.\gradlew.bat assembleDebug`
    - Exit code: `0` (37 actionable tasks; output: `apps/android/app/build/outputs/apk/debug/app-debug.apk`, 9.4 MB)
+6. **Database Schema & RLS Test Suite (`npm run test:db`):**
+   - Command: `node supabase/tests/run_tests.mjs`
+   - Exit code: `0` (Clean migration application from empty DB, 7 RLS isolation/role tests, 4 manifest resolver stored procedure tests; 11/11 passed)
+7. **Live Web Server Active:**
+   - URL: `http://localhost:3000`
+   - Verification: `curl.exe -I http://localhost:3000` -> `HTTP/1.1 200 OK`

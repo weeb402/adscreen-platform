@@ -93,13 +93,19 @@ jobs:
           if-no-files-found: error
 
   database-ci:
-    name: Database Schema Check
+    name: Database Schema & RLS Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify migration files syntax
-        run: |
-          echo "Verifying SQL migrations exist and are non-empty..."
-          find supabase/migrations -name "*.sql" -type f
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install --save-dev @electric-sql/pglite
+
+      - name: Run Schema Migrations & RLS Tests
+        run: npm run test:db
