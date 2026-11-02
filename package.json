@@ -10,6 +10,7 @@
     "typecheck:web": "pnpm --filter web typecheck",
     "test:web": "pnpm --filter web test",
     "test:db": "node supabase/tests/run_tests.mjs",
+    "test:media": "node --experimental-strip-types tests/media_validation_test.mjs",
     "lint": "pnpm --filter web lint",
     "build": "pnpm --filter web build"
   },
