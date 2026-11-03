@@ -4,11 +4,12 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { APP_NAME } from "@/lib/constants";
 import { signOut } from "@/app/auth/actions";
+import { Logo } from "@/components/brand/Logo";
 import {
   LayoutDashboard,
   Monitor,
   Layers,
-  Image,
+  Image as ImageIcon,
   ListVideo,
   CalendarClock,
   Terminal,
@@ -18,6 +19,7 @@ import {
   UserCircle,
   ShieldAlert,
   LogOut,
+  Sparkles,
 } from "lucide-react";
 import clsx from "clsx";
 
@@ -31,46 +33,43 @@ export function Sidebar({ userEmail, orgName, role }: SidebarProps) {
   const pathname = usePathname();
 
   const navigation = [
-    { name: "Overview", href: "/dashboard", icon: LayoutDashboard },
-    { name: "Devices", href: "/devices", icon: Monitor },
-    { name: "Device Groups", href: "/groups", icon: Layers },
-    { name: "Media Assets", href: "/media", icon: Image },
-    { name: "Playlists", href: "/playlists", icon: ListVideo },
-    { name: "Campaigns", href: "/campaigns", icon: CalendarClock },
-    { name: "Remote Commands", href: "/commands", icon: Terminal },
-    { name: "Playback Analytics", href: "/analytics", icon: BarChart3 },
+    { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard, tag: "Overview" },
+    { name: "Screens & Standees", href: "/devices", icon: Monitor, tag: "Hardware" },
+    { name: "Screen Groups", href: "/groups", icon: Layers, tag: "Zones" },
+    { name: "Ad Creatives (Media)", href: "/media", icon: ImageIcon, tag: "4K / HD" },
+    { name: "Playlists & Timing", href: "/playlists", icon: ListVideo, tag: "Sequencing" },
+    { name: "Live Ad Campaigns", href: "/campaigns", icon: CalendarClock, tag: "Broadcast" },
+    { name: "Remote Control", href: "/commands", icon: Terminal, tag: "Telemetry" },
+    { name: "Proof-of-Play Reports", href: "/analytics", icon: BarChart3, tag: "Insights" },
   ];
 
   const settingsNav = [
-    { name: "Organization", href: "/settings/organization", icon: Building },
-    { name: "Team & Roles", href: "/settings/members", icon: Users },
+    { name: "Organization Settings", href: "/settings/organization", icon: Building },
+    { name: "Team & Access Roles", href: "/settings/members", icon: Users },
     { name: "My Profile", href: "/settings/profile", icon: UserCircle },
     { name: "Audit Trail", href: "/settings/audit-log", icon: ShieldAlert },
   ];
 
+  const displayOrg = (!orgName || orgName.toLowerCase() === "default network") ? "DH Infotech" : orgName;
+
   return (
-    <aside className="w-64 bg-slate-900 text-slate-300 flex flex-col shrink-0 h-screen sticky top-0 border-r border-slate-800">
-      {/* Brand Header */}
-      <div className="h-16 flex items-center px-6 border-b border-slate-800/80 gap-3">
-        <div className="h-8 w-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold text-sm">
-          <Monitor className="w-4 h-4" />
-        </div>
-        <div className="min-w-0">
-          <div className="font-bold text-sm text-white tracking-tight truncate">{APP_NAME}</div>
-          <div className="text-[11px] text-slate-400 truncate flex items-center gap-1.5 font-medium">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-            <span className="truncate">{orgName}</span>
-          </div>
-        </div>
+    <aside className="w-64 bg-teal-950 text-stone-200 flex flex-col shrink-0 h-screen sticky top-0 border-r border-teal-900/50 shadow-xl">
+      {/* Brand Header with Custom Logo */}
+      <div className="h-16 flex items-center px-4 border-b border-teal-900/60 justify-between bg-teal-950/90 backdrop-blur">
+        <Logo dark href="/dashboard" />
+        <span className="text-[10px] font-bold text-teal-300/80 bg-teal-900/60 px-2 py-0.5 rounded-md border border-teal-800 truncate max-w-[85px]" title={displayOrg}>
+          {displayOrg}
+        </span>
       </div>
 
       {/* Main Navigation */}
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
         <div>
-          <div className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Signage Console
+          <div className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-teal-400/70 flex items-center justify-between">
+            <span>Signage Operations</span>
+            <Sparkles className="w-3 h-3 text-coral-400" />
           </div>
-          <nav className="space-y-0.5">
+          <nav className="space-y-1">
             {navigation.map((item) => {
               const isActive = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href));
               const Icon = item.icon;
@@ -79,14 +78,24 @@ export function Sidebar({ userEmail, orgName, role }: SidebarProps) {
                   key={item.name}
                   href={item.href}
                   className={clsx(
-                    "flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors",
+                    "flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all group",
                     isActive
-                      ? "bg-slate-800 text-white font-semibold"
-                      : "text-slate-300 hover:text-white hover:bg-slate-800/50"
+                      ? "bg-teal-900/90 text-white font-semibold shadow-sm border-l-2 border-coral-500 pl-2.5"
+                      : "text-stone-300 hover:text-white hover:bg-teal-900/40"
                   )}
                 >
-                  <Icon className={clsx("w-4 h-4 shrink-0", isActive ? "text-emerald-400" : "text-slate-400")} />
-                  <span>{item.name}</span>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Icon className={clsx("w-4 h-4 shrink-0 transition-colors", isActive ? "text-coral-400" : "text-teal-400 group-hover:text-stone-200")} />
+                    <span className="truncate">{item.name}</span>
+                  </div>
+                  {item.tag && (
+                    <span className={clsx(
+                      "text-[9px] px-1.5 py-0.5 rounded font-normal transition-colors",
+                      isActive ? "bg-coral-500/20 text-coral-300 font-medium" : "text-teal-400/50 group-hover:text-teal-300/80"
+                    )}>
+                      {item.tag}
+                    </span>
+                  )}
                 </Link>
               );
             })}
@@ -94,10 +103,10 @@ export function Sidebar({ userEmail, orgName, role }: SidebarProps) {
         </div>
 
         <div>
-          <div className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Administration
+          <div className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-teal-400/70">
+            Account &amp; Security
           </div>
-          <nav className="space-y-0.5">
+          <nav className="space-y-1">
             {settingsNav.map((item) => {
               const isActive = pathname === item.href;
               const Icon = item.icon;
@@ -106,14 +115,14 @@ export function Sidebar({ userEmail, orgName, role }: SidebarProps) {
                   key={item.name}
                   href={item.href}
                   className={clsx(
-                    "flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors",
+                    "flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors",
                     isActive
-                      ? "bg-slate-800 text-white font-semibold"
-                      : "text-slate-300 hover:text-white hover:bg-slate-800/50"
+                      ? "bg-teal-900/90 text-white font-semibold border-l-2 border-coral-500 pl-2.5"
+                      : "text-stone-300 hover:text-white hover:bg-teal-900/40"
                   )}
                 >
-                  <Icon className={clsx("w-4 h-4 shrink-0", isActive ? "text-emerald-400" : "text-slate-400")} />
-                  <span>{item.name}</span>
+                  <Icon className={clsx("w-4 h-4 shrink-0", isActive ? "text-coral-400" : "text-teal-400")} />
+                  <span className="truncate">{item.name}</span>
                 </Link>
               );
             })}
@@ -122,17 +131,20 @@ export function Sidebar({ userEmail, orgName, role }: SidebarProps) {
       </div>
 
       {/* User & Session Footer */}
-      <div className="p-3 border-t border-slate-800/80 bg-slate-950/40">
-        <div className="flex items-center justify-between p-2 rounded-lg">
+      <div className="p-3 border-t border-teal-900/60 bg-teal-950/95">
+        <div className="flex items-center justify-between p-2 rounded-lg bg-teal-900/40 border border-teal-900/60">
           <div className="min-w-0 pr-2">
-            <div className="text-xs font-medium text-white truncate">{userEmail}</div>
-            <div className="text-[10px] text-slate-400 capitalize">{role}</div>
+            <div className="text-xs font-semibold text-white truncate">{userEmail}</div>
+            <div className="text-[10px] text-teal-300 capitalize flex items-center gap-1 font-medium">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+              <span>{role}</span>
+            </div>
           </div>
           <form action={signOut}>
             <button
               type="submit"
               title="Sign out"
-              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-md transition-colors"
+              className="p-1.5 text-stone-400 hover:text-coral-400 hover:bg-teal-900 rounded-lg transition-colors"
             >
               <LogOut className="w-4 h-4" />
             </button>

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { createPlaylist, deletePlaylist } from "@/app/playlists/actions";
-import { ListVideo, Plus, Trash2, ArrowRight, Clock, Layers, Loader2, AlertCircle } from "lucide-react";
+import { ListVideo, Plus, Trash2, ArrowRight, Clock, Layers, Loader2, AlertCircle, Sparkles } from "lucide-react";
 
 interface Playlist {
   id: string;
@@ -50,39 +50,48 @@ export function PlaylistListClient({ initialPlaylists }: { initialPlaylists: Pla
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-ivory-300 pb-5">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Playlists</h1>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">
-            Organize media assets into playback loops with per-item timers, transitions, and fit modes.
+          <div className="flex items-center gap-2 mb-1">
+            <span className="px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-900 text-[10px] font-bold uppercase tracking-wider">
+              Sequencing Studio
+            </span>
+            <span className="text-xs text-stone-400">•</span>
+            <span className="text-xs text-stone-500 font-medium">Loop Timers &amp; Transitions</span>
+          </div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-teal-950">Playlists &amp; Timing</h1>
+          <p className="text-xs text-stone-600 font-medium mt-0.5">
+            Apne videos aur poster slides ko sequence me lagayein aur har ad ka duration (5s - 60s) set karein.
           </p>
         </div>
 
         <button
           onClick={() => setIsModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shadow-sm transition-all"
+          className="inline-flex items-center gap-2 px-4 py-2 bg-coral-500 hover:bg-coral-600 text-white text-xs font-bold rounded-xl shadow-md shadow-coral-500/20 transition-all hover:scale-[1.02]"
         >
-          <Plus className="w-3.5 h-3.5" />
-          <span>New Playlist</span>
+          <Plus className="w-4 h-4" />
+          <span>+ Create New Playlist</span>
         </button>
       </div>
 
       {playlists.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-12 text-center shadow-sm">
-          <ListVideo className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-          <h3 className="text-sm font-bold text-slate-900">No Playlists Created Yet</h3>
-          <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto mb-5">
-            Playlists assemble videos, images, and live websites into an ordered sequence to broadcast on your screens.
+        <div className="bg-white border border-ivory-300 rounded-2xl p-12 text-center shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-coral-50 text-coral-500 flex items-center justify-center mx-auto mb-3">
+            <ListVideo className="w-6 h-6" />
+          </div>
+          <h3 className="text-sm font-bold text-teal-950">No Playlists Created Yet</h3>
+          <p className="text-xs text-stone-500 mt-1 max-w-sm mx-auto mb-5">
+            Playlist me aap multiple ads ko add karte hain taaki standee par ek ke baad ek ads smooth loop me play ho sakein.
           </p>
           <button
             onClick={() => setIsModalOpen(true)}
-            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shadow-sm transition-all"
+            className="px-5 py-2.5 bg-coral-500 hover:bg-coral-600 text-white text-xs font-bold rounded-xl shadow-md shadow-coral-500/20 transition-all"
           >
             Create Your First Playlist
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {playlists.map((playlist) => {
             const itemCount = playlist.playlist_items?.length || 0;
             const totalDurationSec =
@@ -91,47 +100,48 @@ export function PlaylistListClient({ initialPlaylists }: { initialPlaylists: Pla
             return (
               <div
                 key={playlist.id}
-                className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+                className="bg-white border border-ivory-300 rounded-2xl p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between group"
               >
                 <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="p-2 rounded-lg bg-indigo-50 text-indigo-600">
-                      <ListVideo className="w-4 h-4" />
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="p-2 rounded-xl bg-teal-50 text-teal-900 border border-teal-200">
+                      <ListVideo className="w-4 h-4 text-teal-800" />
                     </div>
                     <button
                       onClick={() => handleDelete(playlist.id)}
-                      className="p-1 text-slate-400 hover:text-red-600 rounded transition-colors"
+                      className="p-1.5 rounded-lg text-stone-400 hover:text-coral-600 hover:bg-coral-50 transition"
                       title="Delete playlist"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
-                  <h3 className="text-sm font-bold text-slate-900 mb-1">{playlist.name}</h3>
-                  <p className="text-xs text-slate-500 line-clamp-2 mb-4">
-                    {playlist.description || "No description provided."}
+                  <h3 className="text-sm font-bold text-teal-950 group-hover:text-coral-600 transition">
+                    {playlist.name}
+                  </h3>
+                  <p className="text-xs text-stone-500 mt-1 line-clamp-2">
+                    {playlist.description || "Continuous ad loop playlist"}
                   </p>
                 </div>
 
-                <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
-                  <div className="flex items-center gap-3 text-[11px] text-slate-500 font-medium">
-                    <span className="flex items-center gap-1">
-                      <Layers className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{itemCount} items</span>
-                    </span>
-                    <span>•</span>
-                    <span className="flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{totalDurationSec}s cycle</span>
-                    </span>
+                <div className="mt-5 pt-4 border-t border-ivory-200">
+                  <div className="flex items-center justify-between text-xs text-stone-600 mb-3">
+                    <div className="flex items-center gap-1.5 font-medium">
+                      <Layers className="w-3.5 h-3.5 text-teal-700" />
+                      <span>{itemCount} {itemCount === 1 ? "ad slide" : "ad slides"}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 font-medium">
+                      <Clock className="w-3.5 h-3.5 text-coral-500" />
+                      <span>{totalDurationSec}s loop total</span>
+                    </div>
                   </div>
 
                   <Link
                     href={`/playlists/${playlist.id}`}
-                    className="text-xs font-semibold text-slate-900 hover:underline flex items-center gap-1"
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-ivory-100 hover:bg-teal-950 hover:text-white border border-ivory-300 text-teal-950 text-xs font-bold transition-all"
                   >
-                    <span>Edit Sequence</span>
-                    <ArrowRight className="w-3 h-3" />
+                    <span>Edit Slides &amp; Timing</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
                 </div>
               </div>
@@ -142,64 +152,64 @@ export function PlaylistListClient({ initialPlaylists }: { initialPlaylists: Pla
 
       {/* Create Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
-              <h3 className="text-sm font-bold text-slate-900">Create New Playlist</h3>
+        <div className="fixed inset-0 z-50 bg-teal-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-ivory-300">
+            <div className="flex items-center justify-between pb-4 border-b border-ivory-200 mb-5">
+              <h3 className="text-base font-bold text-teal-950">Create New Playlist</h3>
               <button
                 onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 text-xs font-semibold"
+                className="text-stone-400 hover:text-stone-600 text-sm font-bold p-1 rounded-lg"
               >
                 ✕
               </button>
             </div>
 
             {error && (
-              <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 flex items-start gap-2 text-xs text-red-700">
-                <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+              <div className="mb-4 p-3 rounded-xl bg-coral-50 border border-coral-200 text-xs text-coral-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-coral-600 shrink-0 mt-0.5" />
                 <span>{error}</span>
               </div>
             )}
 
             <form onSubmit={handleCreate} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Playlist Name</label>
+                <label className="block text-xs font-bold text-teal-950 mb-1">Playlist Name</label>
                 <input
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Storefront Morning Loop"
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  placeholder="e.g. Ground Floor Standee Morning Loop"
+                  className="w-full px-3 py-2 text-xs bg-white border border-ivory-300 rounded-xl text-stone-900 focus:outline-none focus:ring-2 focus:ring-teal-900 shadow-sm"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Description (Optional)</label>
+                <label className="block text-xs font-bold text-teal-950 mb-1">Description (Optional)</label>
                 <textarea
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Primary promotional sequence for entrance displays"
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  placeholder="e.g. Daily promotions & branding videos"
+                  className="w-full px-3 py-2 text-xs bg-white border border-ivory-300 rounded-xl text-stone-900 focus:outline-none focus:ring-2 focus:ring-teal-900 shadow-sm"
                 />
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-4 border-t border-slate-100">
+              <div className="flex justify-end gap-2.5 pt-4 border-t border-ivory-200">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-800"
+                  className="px-4 py-2 text-xs font-semibold text-stone-600 hover:bg-ivory-100 rounded-xl transition"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={loading}
-                  className="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+                  disabled={loading || !name.trim()}
+                  className="px-5 py-2 bg-coral-500 hover:bg-coral-600 text-white text-xs font-bold rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  {loading && <Loader2 className="w-3 h-3 animate-spin" />}
-                  <span>Create Playlist</span>
+                  {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Create &amp; Add Media</span>
                 </button>
               </div>
             </form>

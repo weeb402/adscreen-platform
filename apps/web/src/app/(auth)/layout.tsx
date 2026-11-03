@@ -1,6 +1,4 @@
-import { APP_NAME } from "@/lib/constants";
-import { Monitor } from "lucide-react";
-import Link from "next/link";
+import { Logo } from "@/components/brand/Logo";
 
 export default function AuthLayout({
   children,
@@ -8,24 +6,21 @@ export default function AuthLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen flex flex-col justify-center items-center p-4 bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col justify-center items-center p-4 bg-ivory-100 text-stone-900">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-2 mb-3">
-            <div className="h-10 w-10 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold">
-              <Monitor className="w-5 h-5 text-emerald-400" />
-            </div>
-            <span className="text-xl font-bold tracking-tight text-slate-900">
-              {APP_NAME}
-            </span>
-          </Link>
-          <p className="text-xs text-slate-500 font-medium">
-            Digital Advertising & Kiosk Management Platform
+        <div className="text-center mb-8 flex flex-col items-center">
+          <Logo size="lg" href="/" className="mb-3" />
+          <p className="text-xs text-stone-500 font-medium">
+            Commercial Digital Advertising &amp; Dedicated Standee Network
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-8 shadow-sm">
+        <div className="bg-white border border-ivory-300 rounded-2xl p-8 shadow-sm shadow-stone-200/50">
           {children}
+        </div>
+
+        <div className="text-center mt-6 text-[11px] text-stone-400">
+          &copy; {new Date().getFullYear()} AdScreen Platform. Dedicated Standee &amp; Screen Management.
         </div>
       </div>
     </div>

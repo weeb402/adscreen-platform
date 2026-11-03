@@ -2,7 +2,16 @@
 
 import { useState, useRef } from "react";
 import { getSignedUploadUrl, finalizeMediaUpload } from "@/app/media/actions";
-import { UploadCloud, Loader2, AlertCircle, CheckCircle, FileVideo, FileImage } from "lucide-react";
+import {
+  UploadCloud,
+  Loader2,
+  AlertCircle,
+  CheckCircle,
+  FileVideo,
+  FileImage,
+  Smartphone,
+  Tv,
+} from "lucide-react";
 
 interface MediaUploadModalProps {
   isOpen: boolean;
@@ -31,7 +40,7 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
 
     // Validate size (50MB max)
     if (selected.size > 52428800) {
-      setError("File exceeds maximum allowed size of 50MB.");
+      setError("File 50MB limit se badi hai. Kripya 50MB ke andar 4K/Full HD video ya image choose karein.");
       return;
     }
 
@@ -46,7 +55,7 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
 
     setError(null);
     setProgress(10);
-    setStatusText("Requesting secure upload authorization...");
+    setStatusText("Requesting signed upload URL...");
 
     try {
       // 1. Request signed upload URL from server
@@ -59,7 +68,7 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
 
       // 2. Direct-to-storage upload via PUT
       setProgress(40);
-      setStatusText("Uploading asset to storage...");
+      setStatusText("Uploading high-resolution file to cloud storage...");
 
       const uploadHttpRes = await fetch(uploadUrl, {
         method: "PUT",
@@ -75,7 +84,7 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
 
       // 3. Finalize metadata in database
       setProgress(85);
-      setStatusText("Verifying checksum & recording media metadata...");
+      setStatusText("Verifying checksum & registering media...");
 
       const finalizeRes = await finalizeMediaUpload({
         title,
@@ -90,7 +99,7 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
       }
 
       setProgress(100);
-      setStatusText("Upload complete!");
+      setStatusText("Creative successfully uploaded!");
       setSuccess(true);
 
       setTimeout(() => {
@@ -109,40 +118,64 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white rounded-xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
-          <h3 className="text-sm font-bold text-slate-900">Upload Media Asset</h3>
+    <div className="fixed inset-0 z-50 bg-teal-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl max-w-lg w-full p-6 sm:p-7 shadow-2xl border border-ivory-300">
+        <div className="flex items-center justify-between pb-4 border-b border-ivory-200 mb-5">
+          <div>
+            <h3 className="text-base font-bold text-teal-950">Upload Ad Creative</h3>
+            <p className="text-[11px] text-stone-500">
+              High-resolution video (MP4) ya static image (JPG, PNG, WebP)
+            </p>
+          </div>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 text-xs font-semibold"
+            className="text-stone-400 hover:text-stone-600 text-sm font-bold p-1 rounded-lg hover:bg-ivory-100"
           >
             ✕
           </button>
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 flex items-start gap-2 text-xs text-red-700">
-            <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+          <div className="mb-4 p-3 rounded-xl bg-coral-50 border border-coral-200 flex items-start gap-2 text-xs text-coral-800">
+            <AlertCircle className="w-4 h-4 text-coral-600 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
 
         {success && (
-          <div className="mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-700">
+          <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-800 font-semibold">
             <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Media successfully registered and ready for playlists!</span>
+            <span>Creative upload ho chuka hai aur playlists ke liye ready hai!</span>
           </div>
         )}
+
+        {/* Resolution Guidance Box */}
+        <div className="mb-4 p-3 rounded-xl bg-ivory-100 border border-ivory-300 text-xs text-stone-700 space-y-1.5">
+          <div className="font-bold text-teal-950 flex items-center gap-1.5">
+            <span>Recommended High-Resolution Formats:</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="flex items-center gap-1.5 text-stone-600">
+              <Smartphone className="w-3.5 h-3.5 text-coral-500 shrink-0" />
+              <span><strong>Standee (9:16):</strong> 1080x1920 (FHD) / 2160x3840 (4K)</span>
+            </div>
+            <div className="flex items-center gap-1.5 text-stone-600">
+              <Tv className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              <span><strong>TV (16:9):</strong> 1920x1080 (FHD) / 3840x2160 (4K)</span>
+            </div>
+          </div>
+        </div>
 
         {!file ? (
           <div
             onClick={() => fileInputRef.current?.click()}
-            className="border-2 border-dashed border-slate-300 hover:border-slate-400 rounded-xl p-8 text-center cursor-pointer bg-slate-50/50 hover:bg-slate-50 transition-all mb-4"
+            className="border-2 border-dashed border-ivory-300 hover:border-coral-400 rounded-2xl p-8 text-center cursor-pointer bg-ivory-50/60 hover:bg-ivory-50 transition-all mb-4"
           >
-            <UploadCloud className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-            <div className="text-xs font-bold text-slate-800">Click or drag & drop media file</div>
-            <p className="text-[11px] text-slate-400 mt-1">
+            <div className="w-12 h-12 rounded-xl bg-white border border-ivory-200 text-coral-500 flex items-center justify-center mx-auto mb-3 shadow-sm">
+              <UploadCloud className="w-6 h-6" />
+            </div>
+            <div className="text-xs font-bold text-teal-950">Click or drag &amp; drop video or poster image</div>
+            <p className="text-[11px] text-stone-500 mt-1">
               Supports MP4 (H.264), WebM, JPEG, PNG, WebP (Max 50MB)
             </p>
             <input
@@ -155,16 +188,16 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
           </div>
         ) : (
           <div className="space-y-4 mb-5">
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between">
+            <div className="p-3.5 rounded-xl bg-ivory-100 border border-ivory-300 flex items-center justify-between">
               <div className="flex items-center gap-2.5 min-w-0">
                 {file.type.startsWith("video/") ? (
-                  <FileVideo className="w-5 h-5 text-indigo-600 shrink-0" />
+                  <FileVideo className="w-6 h-6 text-teal-800 shrink-0" />
                 ) : (
-                  <FileImage className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <FileImage className="w-6 h-6 text-coral-500 shrink-0" />
                 )}
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 truncate">{file.name}</div>
-                  <div className="text-[10px] text-slate-500">
+                  <div className="text-xs font-bold text-teal-950 truncate">{file.name}</div>
+                  <div className="text-[10px] text-stone-500 font-medium">
                     {(file.size / (1024 * 1024)).toFixed(2)} MB • {file.type}
                   </div>
                 </div>
@@ -172,30 +205,30 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
               <button
                 type="button"
                 onClick={() => setFile(null)}
-                className="text-[11px] font-semibold text-rose-600 hover:underline"
+                className="text-xs font-bold text-coral-600 hover:underline"
               >
                 Change
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Asset Title</label>
+              <label className="block text-xs font-bold text-teal-950 mb-1">Creative Title</label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Descriptive title"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                placeholder="e.g. Summer Sale 2026 Promo Video"
+                className="w-full px-3 py-2 text-xs bg-white border border-ivory-300 rounded-xl text-stone-900 focus:outline-none focus:ring-2 focus:ring-teal-900 shadow-sm"
               />
             </div>
 
             {categories.length > 0 && (
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Category (Optional)</label>
+                <label className="block text-xs font-bold text-teal-950 mb-1">Category (Optional)</label>
                 <select
                   value={categoryId}
                   onChange={(e) => setCategoryId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  className="w-full px-3 py-2 text-xs bg-white border border-ivory-300 rounded-xl text-stone-900 focus:outline-none focus:ring-2 focus:ring-teal-900 shadow-sm"
                 >
                   <option value="">No Category</option>
                   {categories.map((c) => (
@@ -209,13 +242,13 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
 
             {progress !== null && (
               <div className="space-y-1.5 pt-2">
-                <div className="flex justify-between text-[11px] font-medium text-slate-600">
+                <div className="flex justify-between text-[11px] font-semibold text-teal-950">
                   <span>{statusText}</span>
                   <span>{progress}%</span>
                 </div>
-                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                <div className="w-full h-2 bg-ivory-200 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-slate-900 transition-all duration-300"
+                    className="h-full bg-coral-500 transition-all duration-300"
                     style={{ width: `${progress}%` }}
                   ></div>
                 </div>
@@ -224,11 +257,11 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
           </div>
         )}
 
-        <div className="flex justify-end gap-2.5 pt-4 border-t border-slate-100">
+        <div className="flex justify-end gap-2.5 pt-4 border-t border-ivory-200">
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-800"
+            className="px-4 py-2 text-xs font-semibold text-stone-600 hover:bg-ivory-100 rounded-xl transition"
           >
             Cancel
           </button>
@@ -236,10 +269,10 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
             type="button"
             disabled={!file || progress !== null}
             onClick={handleUpload}
-            className="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+            className="px-5 py-2 bg-coral-500 hover:bg-coral-600 text-white text-xs font-bold rounded-xl shadow-md shadow-coral-500/20 disabled:opacity-50 transition flex items-center gap-1.5"
           >
-            {progress !== null && <Loader2 className="w-3 h-3 animate-spin" />}
-            <span>Upload & Save</span>
+            {progress !== null && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>Upload &amp; Save to Library</span>
           </button>
         </div>
       </div>

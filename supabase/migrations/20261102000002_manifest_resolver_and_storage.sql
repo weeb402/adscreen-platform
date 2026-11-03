@@ -158,38 +158,36 @@ begin
 end;
 $$;
 
--- Storage RLS policies (conditional on storage.objects table existing)
+-- Storage RLS policies (conditional)
 do $$
 begin
   if exists (select 1 from information_schema.tables where table_schema = 'storage' and table_name = 'objects') then
-    -- Enable RLS on storage.objects
-    execute 'alter table storage.objects enable row level security';
+    begin
+      execute 'drop policy if exists media_select_policy on storage.objects';
+      execute 'drop policy if exists media_insert_policy on storage.objects';
+      execute 'drop policy if exists media_delete_policy on storage.objects';
 
-    -- Drop existing media policies if any to prevent conflicts
-    execute 'drop policy if exists media_select_policy on storage.objects';
-    execute 'drop policy if exists media_insert_policy on storage.objects';
-    execute 'drop policy if exists media_delete_policy on storage.objects';
+      execute 'create policy media_select_policy on storage.objects for select to authenticated
+        using (
+          bucket_id = ''media''
+          and public.is_org_member((storage.foldername(name))[1]::uuid, ''viewer'')
+        )';
 
-    -- Policy: Read media only if caller belongs to organization (path prefix = {org_id}/...)
-    execute 'create policy media_select_policy on storage.objects for select to authenticated
-      using (
-        bucket_id = ''media''
-        and public.is_org_member((storage.foldername(name))[1]::uuid, ''viewer'')
-      )';
+      execute 'create policy media_insert_policy on storage.objects for insert to authenticated
+        with check (
+          bucket_id = ''media''
+          and public.is_org_member((storage.foldername(name))[1]::uuid, ''editor'')
+        )';
 
-    -- Policy: Insert media only if caller is editor+ of organization
-    execute 'create policy media_insert_policy on storage.objects for insert to authenticated
-      with check (
-        bucket_id = ''media''
-        and public.is_org_member((storage.foldername(name))[1]::uuid, ''editor'')
-      )';
-
-    -- Policy: Delete media only if caller is editor+ of organization
-    execute 'create policy media_delete_policy on storage.objects for delete to authenticated
-      using (
-        bucket_id = ''media''
-        and public.is_org_member((storage.foldername(name))[1]::uuid, ''editor'')
-      )';
+      execute 'create policy media_delete_policy on storage.objects for delete to authenticated
+        using (
+          bucket_id = ''media''
+          and public.is_org_member((storage.foldername(name))[1]::uuid, ''editor'')
+        )';
+    exception when others then
+      -- If storage policy creation is restricted on host, policies can be managed via Supabase Storage UI
+      null;
+    end;
   end if;
 end;
 $$;
