@@ -14,7 +14,6 @@ import {
   Loader2,
   Smartphone,
   Tv,
-  CheckCircle2,
 } from "lucide-react";
 import { createDevice } from "@/app/devices/actions";
 
@@ -117,7 +116,7 @@ export default function NewDeviceClient({ groups }: { groups: GroupOption[] }) {
             <div>
               <h1 className="text-xl font-bold text-teal-950">Pair New Standee or Screen</h1>
               <p className="text-xs text-stone-500 mt-0.5">
-                Android Standee, Smart TV ya Tablet ko connect karne ke liye 6-digit code generate karein.
+                Generate an enrollment code to connect an Android standee, smart TV, or tablet.
               </p>
             </div>
           </div>
@@ -138,7 +137,7 @@ export default function NewDeviceClient({ groups }: { groups: GroupOption[] }) {
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Ground Floor Standee 1 ya Reception 55-inch TV"
+                placeholder="e.g. Ground Floor Standee 1 or Reception 55-inch TV"
                 className="w-full px-3.5 py-2.5 border border-ivory-300 rounded-xl text-sm bg-white text-stone-900 focus:outline-none focus:ring-2 focus:ring-teal-900 shadow-sm"
               />
             </div>
@@ -212,7 +211,7 @@ export default function NewDeviceClient({ groups }: { groups: GroupOption[] }) {
                 className="w-full px-3.5 py-2.5 border border-ivory-300 rounded-xl text-sm bg-white text-stone-900 focus:outline-none focus:ring-2 focus:ring-teal-900 shadow-sm"
               />
               <p className="text-[11px] text-stone-500 mt-1">
-                On-site standee par fullscreen kiosk se bahar nikalne ke liye 5-corner tap karke ye PIN daala jata hai (Default: 1234).
+                Used by technicians on-site to exit fullscreen kiosk mode by tapping 5 hidden corner taps (Default: 1234).
               </p>
             </div>
 
@@ -267,7 +266,7 @@ export default function NewDeviceClient({ groups }: { groups: GroupOption[] }) {
             </span>
             <h2 className="text-2xl font-extrabold text-teal-950 mt-2">{result.device_name}</h2>
             <p className="text-xs text-stone-500 mt-1">
-              Apne Android Standee ya TV player app me ye 6-digit code enter karein.
+              Enter this pairing code into the AdScreen player app on your display.
             </p>
           </div>
 
@@ -310,13 +309,13 @@ export default function NewDeviceClient({ groups }: { groups: GroupOption[] }) {
           <div className="text-left bg-ivory-100 rounded-xl p-5 text-xs text-stone-700 space-y-2.5 border border-ivory-300">
             <p className="font-bold text-teal-950 flex items-center gap-1.5">
               <Shield className="h-4 w-4 text-coral-500" />
-              Standee Par Connect Kaise Karein:
+              Display Setup Instructions:
             </p>
             <ol className="list-decimal list-inside space-y-1.5 pl-1 leading-relaxed">
-              <li>Standee par pre-installed <strong>AdScreen Player APK</strong> open karein.</li>
-              <li>Screen par <strong>&ldquo;Pair Screen&rdquo;</strong> button par click karein.</li>
-              <li>Upar diya gaya 6-character code screen par type karein aur <strong>Connect</strong> dabayein.</li>
-              <li>Standee immediately connect hokar high-resolution ad playlist download karegi aur continuous loop me play hona shuru ho jayegi!</li>
+              <li>Launch the <strong>AdScreen Player app</strong> on your Android display or standee.</li>
+              <li>Tap the <strong>&ldquo;Pair Screen&rdquo;</strong> button on the setup screen.</li>
+              <li>Enter the 6-character code above and press <strong>Connect</strong>.</li>
+              <li>The display will register, download high-resolution ad media, and begin loop playback!</li>
             </ol>
           </div>
 

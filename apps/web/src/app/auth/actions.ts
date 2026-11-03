@@ -23,7 +23,7 @@ export async function login(formData: FormData) {
     if (error) {
       if (error.message.toLowerCase().includes("email not confirmed")) {
         return {
-          error: "Aapki email abhi confirm nahi hui hai. Kripya apna inbox check karke email verify karein, fir login karein.",
+          error: "Your email is not verified yet. Please check your inbox and click the verification link to log in.",
           unconfirmed: true,
           email,
         };

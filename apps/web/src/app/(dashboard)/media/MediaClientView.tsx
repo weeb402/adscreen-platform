@@ -99,7 +99,7 @@ export function MediaClientView({ initialAssets, categories }: MediaClientViewPr
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-teal-950">Ad Creatives &amp; Media</h1>
           <p className="text-xs text-stone-600 font-medium mt-0.5">
-            Portrait (9:16 vertical standee) aur Landscape (16:9 TV) ke liye high-resolution MP4 videos aur images manage karein.
+            Manage high-resolution MP4 videos and images for Portrait (9:16 vertical standees) and Landscape (16:9 TVs).
           </p>
         </div>
 
@@ -197,7 +197,7 @@ export function MediaClientView({ initialAssets, categories }: MediaClientViewPr
           </div>
           <h3 className="text-sm font-bold text-teal-950">No Ad Creatives Found</h3>
           <p className="text-xs text-stone-500 mt-1 max-w-sm mx-auto">
-            Abhi koi media upload nahi hua hai. Upar &quot;Upload High-Res File&quot; button se video ya image add karein.
+            No media uploaded yet. Click &quot;+ Upload High-Res File&quot; above to add your first video or poster image.
           </p>
           <button
             onClick={() => setIsUploadOpen(true)}

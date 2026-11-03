@@ -42,7 +42,7 @@ function LoginForm() {
     if (res?.error) {
       setResendMsg(`Error: ${res.error}`);
     } else {
-      setResendMsg("Confirmation mail dobara bhej diya gaya hai!");
+      setResendMsg("A new verification link has been sent to your email!");
     }
     setResending(false);
   }
@@ -55,7 +55,7 @@ function LoginForm() {
         </span>
         <h2 className="text-xl font-bold text-teal-950 tracking-tight">Sign in to console</h2>
         <p className="text-xs text-stone-500 mt-1">
-          Apne credentials enter karein aur standees/screens manage karein.
+          Enter your credentials to access your advertising network and screens.
         </p>
       </div>
 
@@ -63,7 +63,7 @@ function LoginForm() {
         <div className="mb-4 p-3 rounded-lg bg-teal-50 border border-teal-200 flex items-start gap-2.5 text-xs text-teal-900">
           <Info className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
           <span>
-            Email verify karne ke baad yahan login karein. Aapka dashboard automatically open ho jayega.
+            Please click the verification link in your email, then sign in below. Your dashboard will launch automatically.
           </span>
         </div>
       )}
@@ -76,7 +76,7 @@ function LoginForm() {
           </div>
           {unconfirmedEmail && (
             <div className="pt-2 border-t border-coral-200/80 flex items-center justify-between">
-              <span className="text-[11px] text-coral-700">Link nahi mila?</span>
+              <span className="text-[11px] text-coral-700">Didn&apos;t receive the link?</span>
               <button
                 type="button"
                 onClick={handleResend}
@@ -84,7 +84,7 @@ function LoginForm() {
                 className="inline-flex items-center gap-1 font-semibold text-coral-800 underline hover:text-coral-950 disabled:opacity-50"
               >
                 <RefreshCw className={`w-3 h-3 ${resending ? "animate-spin" : ""}`} />
-                <span>{resending ? "Bhej rahe hain..." : "Resend Link"}</span>
+                <span>{resending ? "Sending..." : "Resend Verification Link"}</span>
               </button>
             </div>
           )}
@@ -148,7 +148,7 @@ function LoginForm() {
       </form>
 
       <div className="mt-6 pt-5 border-t border-ivory-200 text-center text-xs text-stone-500">
-        Naye user hain?{" "}
+        Don&apos;t have an account yet?{" "}
         <Link href="/signup" className="font-semibold text-teal-900 hover:underline">
           Create organization account
         </Link>

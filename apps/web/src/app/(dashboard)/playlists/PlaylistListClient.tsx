@@ -61,7 +61,7 @@ export function PlaylistListClient({ initialPlaylists }: { initialPlaylists: Pla
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-teal-950">Playlists &amp; Timing</h1>
           <p className="text-xs text-stone-600 font-medium mt-0.5">
-            Apne videos aur poster slides ko sequence me lagayein aur har ad ka duration (5s - 60s) set karein.
+            Sequence your video and image slides and configure per-slide display durations (5s - 60s).
           </p>
         </div>
 
@@ -81,7 +81,7 @@ export function PlaylistListClient({ initialPlaylists }: { initialPlaylists: Pla
           </div>
           <h3 className="text-sm font-bold text-teal-950">No Playlists Created Yet</h3>
           <p className="text-xs text-stone-500 mt-1 max-w-sm mx-auto mb-5">
-            Playlist me aap multiple ads ko add karte hain taaki standee par ek ke baad ek ads smooth loop me play ho sakein.
+            Playlists organize multiple ad creatives so they broadcast seamlessly in a continuous playback loop.
           </p>
           <button
             onClick={() => setIsModalOpen(true)}

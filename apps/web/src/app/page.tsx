@@ -4,9 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Logo } from "@/components/brand/Logo";
 import {
   Monitor,
-  ShieldCheck,
   HardDrive,
-  Wifi,
   PlayCircle,
   Layers,
   CalendarClock,
@@ -14,10 +12,7 @@ import {
   BarChart3,
   Download,
   ArrowRight,
-  Sparkles,
   Lock,
-  CheckCircle2,
-  Tv,
   Smartphone,
 } from "lucide-react";
 
@@ -74,20 +69,17 @@ export default async function Home() {
         </div>
       </header>
 
-      {/* Hero Section (Clean, uncluttered, no phase badges) */}
+      {/* Hero Section */}
       <section className="max-w-6xl mx-auto px-6 pt-16 pb-16 text-center space-y-6">
         <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight text-teal-950 max-w-4xl mx-auto leading-tight">
-          Kisi Bhi Screen Ya Standee Ko{" "}
+          Transform Any Screen or Standee Into a{" "}
           <span className="text-coral-500 underline decoration-coral-300 decoration-wavy underline-offset-8">
             Digital Advertising Display
-          </span>{" "}
-          Banayein
+          </span>
         </h1>
 
         <p className="text-base sm:text-lg text-stone-600 max-w-2xl mx-auto leading-relaxed">
-          Central cloud dashboard se apne retail stores, showrooms, malls ya restaurants ke
-          digital standees aur TVs par high-resolution ads, videos aur posters chalayein.
-          Internet band hone par bhi ads bina rukawat chalte rahenge!
+          Broadcast high-resolution video ads, posters, and interactive web campaigns to digital standees and screens across your showrooms, stores, and venues. Unbreakable offline caching ensures continuous 24/7 playback even without internet.
         </p>
 
         {/* CTA Buttons */}
@@ -126,7 +118,7 @@ export default async function Home() {
             </div>
             <div>
               <div className="font-bold text-xs text-teal-950">Portrait 9:16 Standee Ready</div>
-              <div className="text-[11px] text-stone-500 mt-0.5">Vertical tall standees aur horizontal landscape TVs dono support karta hai.</div>
+              <div className="text-[11px] text-stone-500 mt-0.5">Full support for vertical tall standees as well as widescreen landscape displays.</div>
             </div>
           </div>
 
@@ -136,7 +128,7 @@ export default async function Home() {
             </div>
             <div>
               <div className="font-bold text-xs text-teal-950">100% Offline-First Caching</div>
-              <div className="text-[11px] text-stone-500 mt-0.5">High-res video &amp; image local cache me save hoti hai, net disconnect hone par bhi screen chalegi.</div>
+              <div className="text-[11px] text-stone-500 mt-0.5">All 4K &amp; Full HD creatives are cached locally on device storage for zero-buffering offline playback.</div>
             </div>
           </div>
 
@@ -146,7 +138,7 @@ export default async function Home() {
             </div>
             <div>
               <div className="font-bold text-xs text-teal-950">Dedicated Kiosk Lockdown</div>
-              <div className="text-[11px] text-stone-500 mt-0.5">Device owner locktask mode, offline PIN protection aur emergency recovery code.</div>
+              <div className="text-[11px] text-stone-500 mt-0.5">Hardware-enforced LockTask kiosk mode, offline PIN protection, and tamper recovery.</div>
             </div>
           </div>
         </div>
@@ -177,7 +169,7 @@ export default async function Home() {
                 Screens &amp; Standees
               </h3>
               <p className="text-xs text-stone-600 mt-2 leading-relaxed">
-                6-digit quick pairing code se kisi bhi TV, tablet ya standee ko 30 second me connect karein.
+                Pair any smart TV, tablet, or commercial standee in 30 seconds using a secure 6-character code.
               </p>
             </div>
             <span className="inline-flex items-center gap-1 text-xs font-bold text-coral-600 mt-4">
@@ -198,7 +190,7 @@ export default async function Home() {
                 Ad Creatives Library
               </h3>
               <p className="text-xs text-stone-600 mt-2 leading-relaxed">
-                High-definition MP4 videos, 4K WebP/PNG posters aur live web URLs upload karein.
+                Upload high-definition MP4 videos, 4K poster images, and responsive live web campaigns.
               </p>
             </div>
             <span className="inline-flex items-center gap-1 text-xs font-bold text-coral-600 mt-4">
@@ -219,7 +211,7 @@ export default async function Home() {
                 Playlists &amp; Timing
               </h3>
               <p className="text-xs text-stone-600 mt-2 leading-relaxed">
-                Drag-and-drop se ads ki sequence banayein, slide durations (5-60s) aur smooth fade transitions set karein.
+                Sequence creatives with drag-and-drop ordering, custom display durations (5s-60s), and seamless transitions.
               </p>
             </div>
             <span className="inline-flex items-center gap-1 text-xs font-bold text-coral-600 mt-4">
@@ -240,7 +232,7 @@ export default async function Home() {
                 Scheduled Campaigns
               </h3>
               <p className="text-xs text-stone-600 mt-2 leading-relaxed">
-                Date &amp; time based scheduling: Morning vs Evening offers, specific days of week, priority overrides.
+                Dayparting &amp; time-based scheduling: Morning vs Evening promotions, recurring schedules, and priority rules.
               </p>
             </div>
             <span className="inline-flex items-center gap-1 text-xs font-bold text-coral-600 mt-4">
@@ -261,7 +253,7 @@ export default async function Home() {
                 Remote Control
               </h3>
               <p className="text-xs text-stone-600 mt-2 leading-relaxed">
-                Kisi bhi screen ko office se hi restart karein, instant ad sync karein, cache clear karein ya orientation badlein.
+                Instantly sync campaigns, reboot players remotely, clear cache, or rotate screen orientation from your desk.
               </p>
             </div>
             <span className="inline-flex items-center gap-1 text-xs font-bold text-coral-600 mt-4">
@@ -282,7 +274,7 @@ export default async function Home() {
                 Proof-of-Play Reports
               </h3>
               <p className="text-xs text-stone-600 mt-2 leading-relaxed">
-                Advertisers ke liye real impression counts, total airtime minutes aur CSV data export proof.
+                Comprehensive impression counts, verified airtime minutes, and downloadable CSV proof-of-play reports.
               </p>
             </div>
             <span className="inline-flex items-center gap-1 text-xs font-bold text-coral-600 mt-4">

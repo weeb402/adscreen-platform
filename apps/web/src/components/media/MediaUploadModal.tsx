@@ -40,7 +40,7 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
 
     // Validate size (50MB max)
     if (selected.size > 52428800) {
-      setError("File 50MB limit se badi hai. Kripya 50MB ke andar 4K/Full HD video ya image choose karein.");
+      setError("File exceeds the 50MB limit. Please choose a video or image under 50MB.");
       return;
     }
 
@@ -124,7 +124,7 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
           <div>
             <h3 className="text-base font-bold text-teal-950">Upload Ad Creative</h3>
             <p className="text-[11px] text-stone-500">
-              High-resolution video (MP4) ya static image (JPG, PNG, WebP)
+              High-resolution video (MP4) or static image (JPG, PNG, WebP)
             </p>
           </div>
           <button
@@ -145,7 +145,7 @@ export function MediaUploadModal({ isOpen, onClose, categories }: MediaUploadMod
         {success && (
           <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-800 font-semibold">
             <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Creative upload ho chuka hai aur playlists ke liye ready hai!</span>
+            <span>Creative successfully uploaded and ready for playlists!</span>
           </div>
         )}
 

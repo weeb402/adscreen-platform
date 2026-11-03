@@ -45,7 +45,7 @@ export default function SignupPage() {
     if (res?.error) {
       setResendNotice(`Error: ${res.error}`);
     } else {
-      setResendNotice("Naya confirmation link bhej diya gaya hai. Kripya check karein!");
+      setResendNotice("A new confirmation link has been sent to your email!");
     }
     setResending(false);
   }
@@ -63,26 +63,26 @@ export default function SignupPage() {
         </span>
 
         <h2 className="text-xl font-bold text-teal-950 mb-2">
-          Email Confirmation Link Bheja Gaya Hai!
+          Confirmation Link Sent to Your Email!
         </h2>
 
         <p className="text-xs text-stone-600 mb-6 leading-relaxed max-w-sm mx-auto">
-          Humne <strong className="text-teal-950">{confirmationState.email}</strong> par confirmation mail bheja hai.
-          Kripya apna <span className="font-semibold text-stone-900">Inbox</span> (ya Spam folder) check karke link par click karein.
+          We have sent a verification email to <strong className="text-teal-950">{confirmationState.email}</strong>.
+          Please check your <span className="font-semibold text-stone-900">Inbox</span> (or Spam folder) and click the link to confirm your account.
         </p>
 
         <div className="p-4 rounded-xl bg-ivory-100 border border-ivory-300 text-left mb-6 space-y-2.5">
           <div className="flex items-center gap-2 text-xs font-medium text-teal-950">
             <CheckCircle2 className="w-4 h-4 text-teal-800 shrink-0" />
-            <span>Step 1: Apni email open karein</span>
+            <span>Step 1: Open your email inbox</span>
           </div>
           <div className="flex items-center gap-2 text-xs font-medium text-teal-950">
             <CheckCircle2 className="w-4 h-4 text-teal-800 shrink-0" />
-            <span>Step 2: &quot;Confirm your email&quot; link par click karein</span>
+            <span>Step 2: Click the &quot;Confirm your email&quot; verification link</span>
           </div>
           <div className="flex items-center gap-2 text-xs font-medium text-teal-950">
             <CheckCircle2 className="w-4 h-4 text-teal-800 shrink-0" />
-            <span>Step 3: Niche button se Login karein aur screen manage karein</span>
+            <span>Step 3: Click the button below to sign in and launch your dashboard</span>
           </div>
         </div>
 
@@ -97,7 +97,7 @@ export default function SignupPage() {
             href="/login?confirmed=pending"
             className="w-full py-2.5 px-4 bg-coral-500 hover:bg-coral-600 text-white text-xs font-semibold rounded-lg shadow-sm transition-all flex items-center justify-center gap-2"
           >
-            <span>Confirm Karne Ke Baad Sign In Karein</span>
+            <span>Proceed to Sign In</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
 
@@ -108,7 +108,7 @@ export default function SignupPage() {
             className="w-full py-2 px-4 bg-white hover:bg-ivory-50 text-stone-700 border border-ivory-300 text-xs font-medium rounded-lg transition flex items-center justify-center gap-2 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-stone-500 ${resending ? "animate-spin" : ""}`} />
-            <span>{resending ? "Bhej rahe hain..." : "Email Dobara Bhejein (Resend)"}</span>
+            <span>{resending ? "Sending..." : "Resend Verification Email"}</span>
           </button>
         </div>
       </div>
@@ -123,7 +123,7 @@ export default function SignupPage() {
         </span>
         <h2 className="text-xl font-bold text-teal-950 tracking-tight">Create Organization</h2>
         <p className="text-xs text-stone-500 mt-1">
-          Apna ad network initialize karein aur screens/standees control karein.
+          Initialize your advertising network and manage connected screens &amp; standees.
         </p>
       </div>
 

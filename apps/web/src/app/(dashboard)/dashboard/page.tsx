@@ -12,7 +12,6 @@ import {
   Download,
   Image as ImageIcon,
   ListVideo,
-  PlayCircle,
   Smartphone,
   Sparkles,
   CheckCircle2,
@@ -52,7 +51,7 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto">
-      {/* Top Header & Fast Action */}
+      {/* Top Header & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-ivory-300 pb-5">
         <div>
           <div className="flex items-center gap-2 mb-1">
@@ -66,7 +65,7 @@ export default async function DashboardPage() {
             Screen &amp; Ad Management
           </h1>
           <p className="text-xs text-stone-600 font-medium mt-1">
-            Yahan se apne standees aur screens par naye ads run karein, status check karein aur remote control karein.
+            Centrally broadcast ad campaigns, monitor real-time playback telemetry, and pair new displays.
           </p>
         </div>
 
@@ -85,7 +84,7 @@ export default async function DashboardPage() {
             className="inline-flex items-center gap-2 px-4 py-2 bg-coral-500 hover:bg-coral-600 text-white text-xs font-bold rounded-xl shadow-md shadow-coral-500/20 transition-all hover:scale-[1.02]"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Add / Pair Screen</span>
+            <span>+ Pair New Screen</span>
           </Link>
         </div>
       </div>
@@ -101,10 +100,10 @@ export default async function DashboardPage() {
               <span>Easy Ad Setup Guide</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-              Kisi Bhi Screen Ya Standee Par Ad Kaise Chalayein?
+              How to Broadcast Ads to Any Screen or Standee
             </h2>
             <p className="text-xs sm:text-sm text-stone-300 mt-1 leading-relaxed">
-              Kewal 3 aasan steps me aap high-resolution (4K/1080p) video ya poster images upload karke live broadcast kar sakte hain:
+              Broadcast high-resolution (4K/1080p) videos and poster slides in 3 easy steps:
             </p>
           </div>
 
@@ -130,10 +129,10 @@ export default async function DashboardPage() {
               <ImageIcon className="w-4 h-4 text-teal-300 group-hover:text-coral-300 transition-colors" />
             </div>
             <div className="text-sm font-bold text-white group-hover:text-coral-200 transition-colors">
-              High-Res Ad Upload Karein
+              Upload Ad Creatives
             </div>
             <p className="text-[11px] text-stone-300 mt-1 leading-normal">
-              Portrait (9:16 vertical standee) ya Landscape (16:9 TV) video (MP4) ya 4K image upload karein.
+              Upload MP4 videos or 4K posters in Portrait (9:16 vertical standee) or Landscape (16:9 TV).
             </p>
           </Link>
 
@@ -148,10 +147,10 @@ export default async function DashboardPage() {
               <ListVideo className="w-4 h-4 text-teal-300 group-hover:text-coral-300 transition-colors" />
             </div>
             <div className="text-sm font-bold text-white group-hover:text-coral-200 transition-colors">
-              Playlist &amp; Seconds Set Karein
+              Build Playlists &amp; Timers
             </div>
             <p className="text-[11px] text-stone-300 mt-1 leading-normal">
-              Apne ads ki sequence banayein aur decide karein ki har slide kitne second chalegi (e.g. 10 sec).
+              Sequence your ads with drag-and-drop and customize display seconds per slide (e.g. 10s or 30s).
             </p>
           </Link>
 
@@ -166,10 +165,10 @@ export default async function DashboardPage() {
               <Smartphone className="w-4 h-4 text-teal-300 group-hover:text-coral-300 transition-colors" />
             </div>
             <div className="text-sm font-bold text-white group-hover:text-coral-200 transition-colors">
-              Standee / Screen Connect Karein
+              Connect Standee or TV
             </div>
             <p className="text-[11px] text-stone-300 mt-1 leading-normal">
-              Standee par player open karke 6-digit code daalein. Ads automatically download hokar loop me chalne lagenge!
+              Launch the player app and enter the 6-character code. Media caches locally and plays in continuous loop!
             </p>
           </Link>
         </div>
@@ -257,24 +256,24 @@ export default async function DashboardPage() {
               <span className="text-xs text-stone-500 font-medium">Digital Standee / TV / Tablet</span>
             </div>
             <h3 className="text-lg font-bold text-teal-950">
-              Standee Device Setup Kaise Karein?
+              Standee &amp; Display Setup Guide
             </h3>
             <p className="text-xs text-stone-600 mt-1 leading-relaxed">
-              Ye Android APK kisi bhi Digital Standee, Android TV box, Android tablet, ya commercial display par install ho jati hai:
+              Install the pre-built Android Player APK on any commercial standee, smart TV, or media player:
             </p>
 
             <div className="mt-4 space-y-2 text-xs text-stone-700">
               <div className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-coral-500 shrink-0 mt-0.5" />
-                <span><strong>Step 1:</strong> APK ko pen drive ya browser se Standee par install karein.</span>
+                <span><strong>Step 1:</strong> Install the APK on your display via USB drive or browser download.</span>
               </div>
               <div className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-coral-500 shrink-0 mt-0.5" />
-                <span><strong>Step 2:</strong> App open karne par 6-digit pairing code dikhega.</span>
+                <span><strong>Step 2:</strong> Launch the app to view the dedicated 6-character pairing code.</span>
               </div>
               <div className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-coral-500 shrink-0 mt-0.5" />
-                <span><strong>Step 3:</strong> Web dashboard se &quot;Pair New Screen&quot; par click karke code daal dein!</span>
+                <span><strong>Step 3:</strong> Click &quot;Pair New Screen&quot; in this dashboard and enter the code.</span>
               </div>
             </div>
           </div>
@@ -317,7 +316,7 @@ export default async function DashboardPage() {
               </Link>
             </div>
             <p className="text-xs text-stone-500">
-              Offline screens ya aisi displays jinhe attention chahiye.
+              Offline displays or devices requiring administrator attention.
             </p>
 
             {attentionDevices.length === 0 ? (
@@ -327,7 +326,7 @@ export default async function DashboardPage() {
                 </div>
                 <div className="text-xs font-bold text-teal-950">All Displays Live &amp; Healthy</div>
                 <p className="text-[11px] text-stone-400 mt-0.5">
-                  Sabhi connected standees aur screens active hain aur regular heartbeat bhej rahi hain.
+                  All enrolled screens and standees are active and reporting consistent heartbeats.
                 </p>
               </div>
             ) : (
