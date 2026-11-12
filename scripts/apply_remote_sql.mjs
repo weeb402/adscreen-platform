@@ -1,11 +1,16 @@
-const projectUrl = "https://uddfiozewkjhkdoarutp.supabase.co";
-const secretKey = "sb_secret_otX3PiZD_4j4fzaqEmFjGA_WZ0faKmf";
+const projectUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const secretKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!projectUrl || !secretKey) {
+  console.error("Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.");
+  process.exit(1);
+}
+const projectRef = new URL(projectUrl).hostname.split(".")[0];
 
 async function testSqlApi() {
   const endpoints = [
     `${projectUrl}/pg/v1/query`,
     `${projectUrl}/rest/v1/rpc/`,
-    `https://api.supabase.com/v1/projects/uddfiozewkjhkdoarutp/database/query`
+    `https://api.supabase.com/v1/projects/${projectRef}/database/query`
   ];
 
   for (const ep of endpoints) {

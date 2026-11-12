@@ -4,8 +4,12 @@ import { createRequire } from "module";
 const require = createRequire(import.meta.url);
 const { createClient } = require("d:/Add APK/apps/web/node_modules/@supabase/supabase-js");
 
-const supabaseUrl = "https://uddfiozewkjhkdoarutp.supabase.co";
-const serviceKey = "sb_secret_otX3PiZD_4j4fzaqEmFjGA_WZ0faKmf";
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!supabaseUrl || !serviceKey) {
+  console.error("Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.");
+  process.exit(1);
+}
 
 async function main() {
   const adminClient = createClient(supabaseUrl, serviceKey);

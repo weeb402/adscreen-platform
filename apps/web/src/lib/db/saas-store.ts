@@ -467,8 +467,12 @@ export async function logAuditEvent(params: {
         .select("id")
         .eq("slug", "adscreen-hq")
         .maybeSingle();
-      targetOrgId = hqOrg?.id || "f4c29dad-0771-4bd1-a4c4-e7773e20e17f";
+      targetOrgId = hqOrg?.id;
     }
+
+    // Audit rows are organization-scoped. If no organization exists yet there
+    // is nowhere to attach the event, so skip it instead of writing fake data.
+    if (!targetOrgId) return;
 
     await admin.from("audit_log").insert({
       org_id: targetOrgId,

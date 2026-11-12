@@ -564,7 +564,7 @@ export function AdminPortalDashboard({
                 <Building2 className="w-12 h-12 text-neutral-600 mx-auto mb-3" />
                 <h3 className="text-base font-bold text-white mb-1">No Commercial Clients Yet</h3>
                 <p className="text-xs text-neutral-400 max-w-sm mx-auto mb-6">
-                  Zero dummy records. Click below to provision your first paying client account and license quota.
+                  No client records yet. Click below to provision your first paying client account and license quota.
                 </p>
                 <button
                   type="button"
