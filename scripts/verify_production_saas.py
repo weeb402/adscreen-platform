@@ -4,7 +4,7 @@ import time
 from playwright.sync_api import sync_playwright
 
 BASE_URL = "http://localhost:3000"
-ADMIN_EMAIL = "4harshbansal@gmail.com"
+ADMIN_EMAIL = "datausingpc@gmail.com"
 ADMIN_PASSWORD = "AdminPassword123!"
 CLIENT_EMAIL = "client@apexretail.com"
 CLIENT_PASSWORD = "ApexSecure2026!Pass"

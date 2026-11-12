@@ -9,7 +9,7 @@ async function run() {
   page.on('pageerror', err => console.log('PAGE ERROR:', err));
 
   await page.goto("http://localhost:3000/login", { waitUntil: "networkidle" });
-  await page.fill('input[name="email"]', "4harshbansal@gmail.com");
+  await page.fill('input[name="email"]', "datausingpc@gmail.com");
   await page.fill('input[name="password"]', "TestPassword123!");
   await Promise.all([
     page.waitForURL("**/dashboard", { timeout: 15000 }),

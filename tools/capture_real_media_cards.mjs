@@ -5,9 +5,9 @@ async function run() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
 
-  console.log("Logging in as 4harshbansal@gmail.com...");
+  console.log("Logging in as datausingpc@gmail.com...");
   await page.goto("http://localhost:3000/login", { waitUntil: "networkidle" });
-  await page.fill('input[name="email"]', "4harshbansal@gmail.com");
+  await page.fill('input[name="email"]', "datausingpc@gmail.com");
   await page.fill('input[name="password"]', "TestPassword123!");
   
   await Promise.all([

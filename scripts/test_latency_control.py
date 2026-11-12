@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 BASE_URL = "http://localhost:3000"
 CLIENT_EMAIL = "client@demo.com"
 CLIENT_PASSWORD = "ClientPassword123!"
-ADMIN_EMAIL = "4harshbansal@gmail.com"
+ADMIN_EMAIL = "datausingpc@gmail.com"
 ADMIN_PASSWORD = "AdminPassword123!"
 ARTIFACTS_DIR = r"C:\Users\ADMIN\.gemini\antigravity\brain\314b32d6-3017-43d8-8e87-109310be3361"
 
