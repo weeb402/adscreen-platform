@@ -190,7 +190,7 @@ def run_tests():
         page.wait_for_timeout(1000)
 
         # =====================================================================
-        # TEST 9: Client Generates 8-Character Single-Use Pairing Code
+        # TEST 9: Client Generates 6-Character Single-Use Pairing Code
         # =====================================================================
         log("--- TEST 9: Standee Pairing Code Generation ---")
         pair_btn = page.locator('button:has-text("Pair Standee")')
@@ -204,7 +204,7 @@ def run_tests():
         code_element = page.locator('.font-mono.font-black.text-3xl')
         pairing_code = code_element.inner_text().strip()
         log(f"Generated Pairing Code: {pairing_code}")
-        assert len(pairing_code.replace("-", "")) == 8, f"FAIL: Expected 8 chars pairing code, got {pairing_code}"
+        assert len(pairing_code.strip()) == 6, f"FAIL: Expected 6 chars pairing code, got {pairing_code}"
         page.screenshot(path=os.path.join(ARTIFACTS_DIR, "saas_test_7_pairing_code_modal.png"))
         page.click('button:has-text("Close")')
         page.wait_for_timeout(500)
@@ -219,7 +219,7 @@ def run_tests():
         player_page.wait_for_timeout(1500)
 
         # Enter pairing code
-        player_page.fill('input[placeholder="XXXX-XXXX"]', pairing_code)
+        player_page.fill('input[placeholder="A1B2C3"]', pairing_code)
         player_page.click('button:has-text("Pair & Connect Screen")')
         player_page.wait_for_selector('text=Connected', timeout=15000)
 

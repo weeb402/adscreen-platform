@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
         {
           error: {
             code: "INVALID_CODE",
-            message: "Pairing code must be 8 characters (XXXX-XXXX)",
+            message: "Pairing code must be 6 characters",
           },
         },
         { status: 400 }
@@ -124,7 +124,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Invalidate the sibling hash row (dashed vs compact) as well.
+    // Invalidate any other outstanding code rows for this device as well.
     await supabase
       .from("pairing_codes")
       .update({ used_at: nowIso })

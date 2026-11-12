@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { hashSha256 } from "@/lib/device/crypto";
+import { hashSha256, normalizePairingCode } from "@/lib/device/crypto";
 
 export const dynamic = "force-dynamic";
 
@@ -9,32 +9,30 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const rawPin = typeof body.pin === "string" ? body.pin.trim() : "";
+    const normalizedPin = normalizePairingCode(rawPin);
     const deviceName = typeof body.deviceName === "string" ? body.deviceName.trim() : "";
     const platform = typeof body.platform === "string" ? body.platform.trim().toLowerCase() : "windows";
     const osVersion = typeof body.osVersion === "string" ? body.osVersion.trim() : "";
     const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim() : "1.0.0";
     const resolution = typeof body.resolution === "string" ? body.resolution.trim() : "1920x1080";
 
-    if (!rawPin) {
+    if (!rawPin || !normalizedPin) {
       return NextResponse.json(
-        { error: "INVALID_PIN", message: "Pairing PIN is required." },
+        {
+          error: "INVALID_PIN",
+          message: rawPin
+            ? "Pairing code must be 6 characters"
+            : "Pairing code is required.",
+        },
         { status: 400 }
       );
     }
 
     const supabase = createAdminClient();
 
-    // Check uppercase, raw, with dash, and without dash
-    const upperPin = rawPin.toUpperCase().trim();
-    const cleanNoDash = upperPin.replace(/[^A-Z0-9]/g, "");
-    const formattedWithDash = cleanNoDash.length === 8 ? `${cleanNoDash.slice(0, 4)}-${cleanNoDash.slice(4)}` : cleanNoDash;
-
-    const candidateHashes = [
-      hashSha256(upperPin),
-      hashSha256(rawPin),
-      hashSha256(cleanNoDash),
-      hashSha256(formattedWithDash),
-    ];
+    // New codes are stored as a single compact hash. The normalized compact
+    // form strips accidental whitespace/hyphens and uppercases the input.
+    const candidateHashes = [hashSha256(normalizedPin.compact)];
 
     // Look for matching pairing code
     const { data: codes, error: codeQueryError } = await supabase
@@ -47,7 +45,7 @@ export async function POST(req: NextRequest) {
     if (codeQueryError) {
       console.error("Pairing code query error:", codeQueryError);
       return NextResponse.json(
-        { error: "SERVER_ERROR", message: "Failed to verify pairing PIN." },
+        { error: "SERVER_ERROR", message: "Failed to verify pairing code." },
         { status: 500 }
       );
     }
@@ -56,7 +54,7 @@ export async function POST(req: NextRequest) {
 
     if (!pairRecord) {
       return NextResponse.json(
-        { error: "INVALID_PIN", message: "Invalid pairing PIN. Please check the code shown in your dashboard." },
+        { error: "INVALID_PIN", message: "Invalid pairing code. Please check the code shown in your dashboard." },
         { status: 404 }
       );
     }
@@ -64,7 +62,7 @@ export async function POST(req: NextRequest) {
     // Rate-limiting check
     if (pairRecord.attempts >= 5) {
       return NextResponse.json(
-        { error: "TOO_MANY_ATTEMPTS", message: "Too many failed pairing attempts for this PIN. Please generate a new code in your dashboard." },
+        { error: "TOO_MANY_ATTEMPTS", message: "Too many failed pairing attempts for this code. Please generate a new code in your dashboard." },
         { status: 429 }
       );
     }
@@ -72,7 +70,7 @@ export async function POST(req: NextRequest) {
     // Single-use check
     if (pairRecord.used_at) {
       return NextResponse.json(
-        { error: "ALREADY_USED", message: "This pairing PIN has already been used. Please generate a new one." },
+        { error: "ALREADY_USED", message: "This pairing code has already been used. Please generate a new one." },
         { status: 400 }
       );
     }
@@ -81,7 +79,7 @@ export async function POST(req: NextRequest) {
     const expiresAt = new Date(pairRecord.expires_at).getTime();
     if (Date.now() > expiresAt) {
       return NextResponse.json(
-        { error: "EXPIRED_PIN", message: "This pairing PIN has expired. Please generate a fresh code in your dashboard." },
+        { error: "EXPIRED_PIN", message: "This pairing code has expired. Please generate a fresh code in your dashboard." },
         { status: 400 }
       );
     }

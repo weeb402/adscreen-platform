@@ -156,24 +156,25 @@ console.log("--- Starting Device API & Cryptography Unit Test Suite ---");
 
 // Test 8: Pairing Code Normalization
 {
-  console.log("Test 8: 8-Character Pairing Code Normalization");
-  assert.deepEqual(normalizePairingCode("abcd-efgh"), {
-    compact: "ABCDEFGH",
-    formatted: "ABCD-EFGH",
+  console.log("Test 8: 6-Character Pairing Code Normalization");
+  assert.deepEqual(normalizePairingCode("a1b2c3"), {
+    compact: "A1B2C3",
+    formatted: "A1B2C3",
   });
-  assert.deepEqual(normalizePairingCode("  abcd efgh  "), {
-    compact: "ABCDEFGH",
-    formatted: "ABCD-EFGH",
+  assert.deepEqual(normalizePairingCode("  a1b2 c3  "), {
+    compact: "A1B2C3",
+    formatted: "A1B2C3",
   });
-  assert.deepEqual(normalizePairingCode("ABCD-EFGH"), {
-    compact: "ABCDEFGH",
-    formatted: "ABCD-EFGH",
+  assert.deepEqual(normalizePairingCode("A1B2-C3"), {
+    compact: "A1B2C3",
+    formatted: "A1B2C3",
   });
-  assert.equal(normalizePairingCode("ABCD-EFG"), null, "7 chars rejected");
-  assert.equal(normalizePairingCode("ABCD-EFGHI"), null, "9 chars rejected");
+  assert.equal(normalizePairingCode("A1B2C"), null, "5 chars rejected");
+  assert.equal(normalizePairingCode("A1B2C3D"), null, "7 chars rejected");
+  assert.equal(normalizePairingCode("ABCD-EFGH"), null, "8-char legacy format rejected");
   assert.equal(normalizePairingCode(""), null);
   assert.equal(normalizePairingCode(null), null);
-  console.log("  ✓ Dashed/compact 8-character pairing codes verified");
+  console.log("  ✓ Compact 6-character pairing codes verified");
 }
 
 // Test 9: Device Token Header Parsing

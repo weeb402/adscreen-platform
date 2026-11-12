@@ -24,21 +24,14 @@ import androidx.compose.ui.unit.sp
 import com.adscreen.player.BuildConfig
 
 /**
- * Normalizes pairing-code input to the canonical 8-character `XXXX-XXXX`
- * format. Only uppercase alphanumerics are kept; a hyphen is inserted
- * automatically after the fourth character.
+ * Normalizes pairing-code input to six uppercase alphanumeric characters.
+ * The kiosk backend no longer uses a hyphen (`A1B2C3`).
  */
-internal fun formatPairingCodeInput(input: String): String {
-    val cleaned = input.uppercase().filter { it.isLetterOrDigit() }.take(8)
-    return if (cleaned.length > 4) {
-        "${cleaned.take(4)}-${cleaned.drop(4)}"
-    } else {
-        cleaned
-    }
-}
+internal fun formatPairingCodeInput(input: String): String =
+    input.uppercase().filter { it.isLetterOrDigit() }.take(6)
 
 internal fun isPairingCodeComplete(input: String): Boolean =
-    input.filter { it.isLetterOrDigit() }.length == 8
+    input.length == 6 && input.all { it.isLetterOrDigit() }
 
 @Composable
 fun PairingScreen(
@@ -109,13 +102,13 @@ fun PairingScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Enter 8-Character Pairing Code",
+                        text = "Enter 6-Character Pairing Code",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                     Text(
-                        text = "Enter the XXXX-XXXX code generated from your web management dashboard.",
+                        text = "Enter the 6-character code generated from your web management dashboard.",
                         fontSize = 12.sp,
                         color = Color(0xFF94A3B8),
                         textAlign = TextAlign.Center,
@@ -137,7 +130,7 @@ fun PairingScreen(
                         ),
                         placeholder = {
                             Text(
-                                "ABCD-EFGH",
+                                "A1B2C3",
                                 fontSize = 32.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,

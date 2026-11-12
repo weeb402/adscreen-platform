@@ -155,7 +155,7 @@ export function ClientPortalDashboard({
     }
   };
 
-  // 1. Generate 8-character pairing code
+  // 1. Generate 6-character pairing code
   const handleOpenPairModal = async () => {
     setShowPairModal(true);
     setPairingCode(null);
@@ -168,7 +168,8 @@ export function ClientPortalDashboard({
     if ("error" in res && res.error) {
       setPairError(res.error);
     } else if ("code" in res && res.code) {
-      setPairingCode(res.code);
+      // The player accepts only uppercase alphanumerics, with no hyphen.
+      setPairingCode(res.code.trim().toUpperCase().replace(/[^A-Z0-9]/g, ""));
     }
   };
 
@@ -467,7 +468,7 @@ export function ClientPortalDashboard({
               <Monitor className="w-10 h-10 text-neutral-600 mx-auto mb-2" />
               <h3 className="text-sm font-bold text-white mb-1">No Standee Screens Paired Yet</h3>
               <p className="text-xs text-neutral-400 max-w-sm mx-auto mb-5">
-                Connect your physical Windows PC or Android Standee display by generating an 8-character pairing code.
+                Connect your physical Windows PC or Android Standee display by generating a 6-character pairing code.
               </p>
               <button
                 type="button"
@@ -952,7 +953,7 @@ export function ClientPortalDashboard({
               Pair Standee Screen
             </h3>
             <p className="text-xs text-neutral-400 mb-6 leading-relaxed">
-              Launch the AdScreen Standee App on your physical screen and enter this one-time pairing code:
+              Launch the AdScreen Standee App on your physical screen and enter this one-time 6-character pairing code:
             </p>
 
             {generatingCode ? (

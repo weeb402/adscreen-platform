@@ -273,7 +273,7 @@ export default function NewDeviceClient({ groups }: NewDeviceClientProps) {
               6-Character Standee Pairing Code
             </p>
             <div className="text-4xl sm:text-5xl font-mono font-black tracking-widest text-red-500">
-              {result.pairing_code.slice(0, 3)} {result.pairing_code.slice(3)}
+              {result.pairing_code}
             </div>
 
             <button

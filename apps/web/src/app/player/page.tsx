@@ -418,9 +418,9 @@ export default function StandeePlayerPage() {
   // 6. Handle Pairing Submission
   const handlePairSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanPin = pinInput.trim();
-    if (!cleanPin) {
-      setPairingError("Please enter the 6-digit pairing PIN.");
+    const cleanPin = pinInput.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!/^[A-Z0-9]{6}$/.test(cleanPin)) {
+      setPairingError("Please enter the 6-character pairing code.");
       return;
     }
 
@@ -445,7 +445,7 @@ export default function StandeePlayerPage() {
       const data = await res.json();
 
       if (!res.ok || !data.success) {
-        setPairingError(data.message || "Invalid or expired pairing PIN.");
+        setPairingError(data.message || "Invalid or expired pairing code.");
         setDeviceState("UNPAIRED");
         setIsPairingLoading(false);
         return;
@@ -706,7 +706,7 @@ export default function StandeePlayerPage() {
             </h2>
 
             <p className="text-xs text-neutral-400 leading-relaxed mb-6">
-              Enter the 8-character pairing code from your Client Portal under{" "}
+              Enter the 6-character pairing code from your Client Portal under{" "}
               <strong className="text-neutral-200">Screens &gt; Pair Standee</strong> to link this display.
             </p>
 
@@ -721,10 +721,14 @@ export default function StandeePlayerPage() {
               <div>
                 <input
                   type="text"
-                  maxLength={9}
-                  placeholder="XXXX-XXXX"
+                  maxLength={6}
+                  placeholder="A1B2C3"
                   value={pinInput}
-                  onChange={(e) => setPinInput(e.target.value.toUpperCase())}
+                  onChange={(e) =>
+                    setPinInput(
+                      e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)
+                    )
+                  }
                   disabled={isPairingLoading}
                   className="w-full text-center text-xl sm:text-2xl tracking-[0.2em] font-mono font-black py-4 px-4 bg-neutral-950 border-2 border-neutral-700 rounded-2xl text-white placeholder:text-neutral-600 focus:outline-none focus:border-[#D60002] transition"
                   autoFocus

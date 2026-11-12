@@ -119,8 +119,10 @@ export function verifyPinPbkdf2(
 }
 
 /**
- * Normalizes an 8-character pairing code. Accepts `XXXX-XXXX` or `XXXXXXXX`
- * (case-insensitive, whitespace tolerant) and returns both canonical forms.
+ * Normalizes a 6-character pairing code. Accepts `A1B2C3` or accidental
+ * whitespace/hyphen variants (case-insensitive) and returns the canonical
+ * compact form. The Android kiosk player only accepts six uppercase
+ * alphanumeric characters, so no hyphen is inserted.
  */
 export function normalizePairingCode(
   input: string
@@ -128,13 +130,14 @@ export function normalizePairingCode(
   if (typeof input !== "string") return null;
 
   const compact = input
+    .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
 
-  if (compact.length !== 8) return null;
+  if (!/^[A-Z0-9]{6}$/.test(compact)) return null;
 
   return {
     compact,
-    formatted: `${compact.slice(0, 4)}-${compact.slice(4)}`,
+    formatted: compact,
   };
 }

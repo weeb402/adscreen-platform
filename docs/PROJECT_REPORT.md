@@ -100,7 +100,7 @@ Tech stack: Next.js 15 (App Router, Server Actions), React 19, TypeScript, Tailw
 ### 3.4 Client portal (`/client`)
 
 - Organization-scoped dashboard: devices, media, playlists/loops, playback state.
-- Pairing-code generation (`XXXX-XXXX`, 8 chars) and device claim flow.
+- Pairing-code generation (`A1B2C3`, 6 chars) and device claim flow.
 - Media upload to Supabase Storage with validation.
 - Playback controls (play/pause/restart) and device revocation.
 - Org scoping enforced via `saas-store` helpers on most reads.
@@ -223,7 +223,7 @@ All `apps/web/src/app/api/v1/device/*` handlers call `createClient()` (anon key,
 
 ### 5.2 P0 — Pairing-code length mismatch
 
-- Client portal generates 8-character codes (`XXXX-XXXX`).
+- Client portal generates 6-character codes (`A1B2C3`).
 - `PairingScreen.kt` caps input at 6 characters.
 
 Result: the primary pairing flow cannot succeed. Normalize on one format (recommend 8 chars with dash, auto-inserted) and update UI + validation + tests.

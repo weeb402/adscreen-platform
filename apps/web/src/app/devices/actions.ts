@@ -17,18 +17,17 @@ import {
 const PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 function generatePairingCode(): string {
-  // 8-character uppercase code, formatted XXXX-XXXX for touch/keypad entry.
-  const part = () =>
-    Array.from(
-      { length: 4 },
-      () => PAIRING_ALPHABET[crypto.randomInt(0, PAIRING_ALPHABET.length)]
-    ).join("");
-  return `${part()}-${part()}`;
+  // 6-character uppercase alphanumeric code with no hyphen, matching the
+  // Android kiosk player's strict pairing input.
+  return Array.from(
+    { length: 6 },
+    () => PAIRING_ALPHABET[crypto.randomInt(0, PAIRING_ALPHABET.length)]
+  ).join("");
 }
 
 function pairingCodeHashes(code: string): string[] {
-  const compact = code.replace(/[^A-Z0-9]/g, "").toUpperCase();
-  return [hashSha256(code.toUpperCase()), hashSha256(compact)];
+  const compact = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return [hashSha256(compact)];
 }
 
 // Must match the public.command_type enum (plus the canonical play/stop values
@@ -102,7 +101,7 @@ export async function createDevice(formData: {
     return { error: devError?.message || "Failed to create device" };
   }
 
-  // 2. Generate 8-character pairing code
+  // 2. Generate 6-character pairing code
   const pairingCode = generatePairingCode();
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString(); // 15 minutes
 

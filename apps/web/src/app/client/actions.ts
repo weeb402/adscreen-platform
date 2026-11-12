@@ -13,7 +13,7 @@ import { broadcastDeviceCommand, broadcastDeviceCommands } from "@/lib/device/br
 import crypto from "node:crypto";
 
 /**
- * Client Action: Generate single-use 8-character pairing code
+ * Client Action: Generate single-use 6-character pairing code
  */
 export async function generatePairingCodeAction(deviceName?: string) {
   const supabase = await createClient();

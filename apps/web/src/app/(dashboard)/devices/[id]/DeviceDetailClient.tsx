@@ -235,7 +235,7 @@ export default function DeviceDetailClient({
                 New Pairing Code (Valid for 15 mins)
               </p>
               <p className="text-3xl font-mono font-black tracking-widest text-indigo-700 mt-1">
-                {newPairingCode.slice(0, 3)} {newPairingCode.slice(3)}
+                {newPairingCode}
               </p>
             </div>
             <button

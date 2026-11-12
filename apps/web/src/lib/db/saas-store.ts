@@ -383,7 +383,7 @@ export async function getClientPortalData(userId: string) {
 }
 
 /**
- * Generate a real 8-character single-use pairing code with 10-minute expiry
+ * Generate a real 6-character single-use pairing code with 10-minute expiry
  */
 export async function generatePairingCodeForClient(orgId: string, deviceName?: string) {
   const admin = createAdminClient();
@@ -395,20 +395,16 @@ export async function generatePairingCodeForClient(orgId: string, deviceName?: s
     return { error: quota.error };
   }
 
-  // Generate 8-character uppercase code: format "XXXX-XXXX"
+  // Generate 6-character uppercase alphanumeric code with no hyphen: "A1B2C3"
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let part1 = "";
-  let part2 = "";
-  for (let i = 0; i < 4; i++) {
-    part1 += chars[crypto.randomInt(0, chars.length)];
-    part2 += chars[crypto.randomInt(0, chars.length)];
+  let rawCode = "";
+  for (let i = 0; i < 6; i++) {
+    rawCode += chars[crypto.randomInt(0, chars.length)];
   }
-  const rawCode = `${part1}-${part2}`;
   const codeHash = crypto.createHash("sha256").update(rawCode).digest("hex");
-  const codeHashNoDash = crypto.createHash("sha256").update(`${part1}${part2}`).digest("hex");
 
   // Pre-create pending device row
-  const name = deviceName?.trim() || `Standee Display (${part1})`;
+  const name = deviceName?.trim() || `Standee Display (${rawCode})`;
   const { data: newDevice, error: devErr } = await admin
     .from("devices")
     .insert({
@@ -428,23 +424,13 @@ export async function generatePairingCodeForClient(orgId: string, deviceName?: s
 
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString(); // 10 minutes
 
-  // Insert both hashes so entry works with or without dash
-  await admin.from("pairing_codes").insert([
-    {
-      org_id: orgId,
-      device_id: newDevice.id,
-      code_hash: codeHash,
-      expires_at: expiresAt,
-      attempts: 0,
-    },
-    {
-      org_id: orgId,
-      device_id: newDevice.id,
-      code_hash: codeHashNoDash,
-      expires_at: expiresAt,
-      attempts: 0,
-    },
-  ]);
+  await admin.from("pairing_codes").insert({
+    org_id: orgId,
+    device_id: newDevice.id,
+    code_hash: codeHash,
+    expires_at: expiresAt,
+    attempts: 0,
+  });
 
   return {
     success: true,

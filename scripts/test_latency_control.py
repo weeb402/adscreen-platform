@@ -55,7 +55,7 @@ def run():
             player_page.goto(f"{BASE_URL}/player", wait_until="networkidle")
             player_page.wait_for_timeout(1500)
 
-            player_page.fill('input[placeholder="XXXX-XXXX"]', pairing_code)
+            player_page.fill('input[placeholder="A1B2C3"]', pairing_code)
             player_page.click('button[type="submit"]')
 
             # Wait until connected (img or video appears since Demo pvt has media uploaded)

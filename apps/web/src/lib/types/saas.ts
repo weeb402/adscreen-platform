@@ -75,6 +75,7 @@ export interface AuditEvent {
 export interface PairingSession {
   id: string;
   org_id: string;
+  /** 6-character uppercase alphanumeric code (no hyphen). */
   code: string;
   expires_at: string;
   used_at?: string | null;

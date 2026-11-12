@@ -248,7 +248,7 @@ export function DownloadSection() {
                   How standee pairing works
                 </h4>
                 <ol className="space-y-1.5 text-xs text-neutral-700 list-decimal list-inside leading-relaxed">
-                  <li>Generate an 8-character Standee Pairing Code from your Client Portal.</li>
+                  <li>Generate a 6-character Standee Pairing Code from your Client Portal.</li>
                   <li>Run the player on Windows or Android and enter the code to link the screen.</li>
                   <li>Upload your photos or videos and click &quot;Start Ads&quot; to begin instant kiosk looping.</li>
                 </ol>

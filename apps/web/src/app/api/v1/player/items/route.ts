@@ -82,7 +82,7 @@ export async function GET(req: NextRequest) {
         return NextResponse.json(
           {
             error: "UNPAIRED",
-            message: "Standee device is not paired. Please enter your pairing PIN on screen.",
+            message: "Standee device is not paired. Please enter your pairing code on screen.",
             items: [],
           },
           { status: 401 }
