@@ -1,0 +1,13 @@
+# Never upload local secrets.
+.env.local
+.env.*.local
+
+# Local build artifacts; Vercel rebuilds these.
+.next/
+out/
+node_modules/
+*.tsbuildinfo
+
+# Vercel rejects individual deployment files above 100 MB.
+# Host the Windows player installer on object storage or a GitHub Release.
+public/downloads/AdScreen-Windows-Player.zip

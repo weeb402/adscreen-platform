@@ -29,8 +29,8 @@ export default async function ProfileSettingsPage() {
             <UserCircle className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-slate-900">{profile?.display_name || user?.email}</h2>
-            <p className="text-xs text-slate-500 mt-0.5">{user?.email}</p>
+            <h2 className="text-sm font-bold text-slate-900">{profile?.display_name || "Authorized Operator"}</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Active Authenticated Session</p>
           </div>
         </div>
 
@@ -46,12 +46,12 @@ export default async function ProfileSettingsPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">Email Address</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">Role</label>
             <input
               type="text"
               readOnly
-              value={user?.email || ""}
-              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-500 cursor-not-allowed"
+              value={(user?.user_metadata?.role as string) || "operator"}
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-500 uppercase font-mono cursor-not-allowed"
             />
           </div>
         </div>

@@ -1,58 +1,110 @@
-import { createClient } from "@/lib/supabase/server";
-import { hashSha256, timingSafeEqualStrings } from "./crypto";
+import type { NextRequest } from "next/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  parseDeviceAuthHeaders,
+  evaluateDeviceCredential,
+  type DeviceAuthFailure,
+} from "./auth-core";
 
 export * from "./crypto";
+export * from "./auth-core";
+
+export type DeviceRecord = {
+  id: string;
+  org_id: string;
+  status: string;
+  name: string;
+  paused?: boolean;
+  kiosk_desired?: boolean;
+};
+
+export type DeviceAuthSuccess = {
+  device: DeviceRecord;
+  deviceId: string;
+  orgId: string;
+};
+
+export type DeviceAuthResult = DeviceAuthSuccess | DeviceAuthFailure;
 
 /**
- * Authenticates a device request from headers:
- * - Authorization: Bearer <device_secret>
- * - X-Device-Id: <uuid>
+ * Authenticates a device request using the service-role client so that
+ * device_credentials / devices can be read even though RLS intentionally
+ * grants clients no access to those tables.
+ */
+export async function authenticateDeviceHeaders(
+  authHeader: string | null,
+  deviceIdHeader: string | null
+): Promise<DeviceAuthResult> {
+  const parsed = parseDeviceAuthHeaders(authHeader, deviceIdHeader);
+  if ("error" in parsed) return parsed;
+
+  const supabase = createAdminClient();
+
+  const [deviceRes, credsRes] = await Promise.all([
+    supabase
+      .from("devices")
+      .select("id, org_id, status, name, paused, kiosk_desired")
+      .eq("id", parsed.deviceId)
+      .maybeSingle(),
+    supabase
+      .from("device_credentials")
+      .select("secret_hash, revoked_at")
+      .eq("device_id", parsed.deviceId)
+      .maybeSingle(),
+  ]);
+
+  if (deviceRes.error || credsRes.error) {
+    return {
+      error: {
+        code: "AUTH_BACKEND_ERROR",
+        message: deviceRes.error?.message || credsRes.error?.message || "Device authentication failed",
+        status: 500,
+      },
+    };
+  }
+
+  const evaluation = evaluateDeviceCredential({
+    device: deviceRes.data,
+    credential: credsRes.data,
+    deviceSecret: parsed.deviceSecret,
+  });
+
+  if (!evaluation.ok) {
+    return {
+      error: {
+        code: evaluation.code,
+        message: evaluation.message,
+        status: evaluation.status,
+      },
+    };
+  }
+
+  const device = deviceRes.data as DeviceRecord;
+
+  return {
+    device,
+    deviceId: device.id,
+    orgId: device.org_id,
+  };
+}
+
+/**
+ * Primary entry point for authenticated /api/v1/device/* routes.
+ */
+export async function verifyDeviceToken(request: NextRequest): Promise<DeviceAuthResult> {
+  return authenticateDeviceHeaders(
+    request.headers.get("authorization"),
+    request.headers.get("x-device-id")
+  );
+}
+
+/**
+ * Backwards-compatible helper retained for callers that already have the
+ * raw headers (web player routes).
  */
 export async function authenticateDeviceRequest(
   authHeader: string | null,
   deviceIdHeader: string | null
-): Promise<{ error?: { code: string; message: string; status: number }; device?: { id: string; org_id: string; status: string } }> {
-  if (!authHeader || !authHeader.startsWith("Bearer ") || !deviceIdHeader) {
-    return {
-      error: { code: "UNAUTHORIZED", message: "Missing Authorization Bearer token or X-Device-Id header", status: 401 },
-    };
-  }
-
-  const deviceSecret = authHeader.substring(7).trim();
-  const deviceId = deviceIdHeader.trim();
-
-  const supabase = await createClient();
-
-  // Fetch device and credentials
-  const [deviceRes, credsRes] = await Promise.all([
-    supabase.from("devices").select("id, org_id, status").eq("id", deviceId).maybeSingle(),
-    supabase.from("device_credentials").select("secret_hash, revoked_at").eq("device_id", deviceId).maybeSingle(),
-  ]);
-
-  if (!deviceRes.data || !credsRes.data) {
-    return {
-      error: { code: "UNAUTHORIZED", message: "Device not found or not enrolled", status: 401 },
-    };
-  }
-
-  const device = deviceRes.data;
-  const creds = credsRes.data;
-
-  if (device.status === "revoked" || creds.revoked_at) {
-    return {
-      error: { code: "DEVICE_REVOKED", message: "Device credentials have been revoked", status: 401 },
-    };
-  }
-
-  // Constant-time compare SHA-256 hash of provided secret
-  const incomingHash = hashSha256(deviceSecret);
-  const isValid = timingSafeEqualStrings(incomingHash, creds.secret_hash);
-
-  if (!isValid) {
-    return {
-      error: { code: "INVALID_CREDENTIALS", message: "Invalid device secret", status: 401 },
-    };
-  }
-
-  return { device };
+): Promise<DeviceAuthResult> {
+  return authenticateDeviceHeaders(authHeader, deviceIdHeader);
 }

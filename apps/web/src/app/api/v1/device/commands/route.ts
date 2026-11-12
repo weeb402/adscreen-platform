@@ -1,26 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { authenticateDeviceRequest } from "@/lib/device/auth";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { verifyDeviceToken } from "@/lib/device/auth";
 
 export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-  const deviceIdHeader = request.headers.get("x-device-id");
-
-  const auth = await authenticateDeviceRequest(authHeader, deviceIdHeader);
-  if (auth.error) {
+  const auth = await verifyDeviceToken(request);
+  if ("error" in auth) {
     return NextResponse.json({ error: auth.error }, { status: auth.error.status });
   }
 
-  const device = auth.device!;
-  const supabase = await createClient();
-
+  const { device } = auth;
+  const supabase = createAdminClient();
   const nowIso = new Date().toISOString();
 
-  // Fetch pending, unexpired commands
+  // Fetch pending, unexpired commands scoped to the authenticated device.
   const { data: commands, error } = await supabase
     .from("device_commands")
     .select("id, type, payload, created_at, expires_at")
     .eq("device_id", device.id)
+    .eq("org_id", device.org_id)
     .eq("status", "pending")
     .gt("expires_at", nowIso)
     .order("created_at", { ascending: true });
@@ -29,19 +26,26 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: { code: "DB_ERROR", message: error.message } }, { status: 500 });
   }
 
-  // Mark retrieved commands as 'delivered'
+  // Mark retrieved commands as 'delivered' (still scoped by device + org).
   if (commands && commands.length > 0) {
     const ids = commands.map((c) => c.id);
-    await supabase
+    const { error: deliverError } = await supabase
       .from("device_commands")
       .update({
         status: "delivered",
         delivered_at: nowIso,
       })
-      .in("id", ids);
+      .in("id", ids)
+      .eq("device_id", device.id)
+      .eq("org_id", device.org_id);
+
+    if (deliverError) {
+      return NextResponse.json(
+        { error: { code: "DB_ERROR", message: deliverError.message } },
+        { status: 500 }
+      );
+    }
   }
 
-  return NextResponse.json({
-    commands: commands || [],
-  });
+  return NextResponse.json({ commands: commands || [] });
 }

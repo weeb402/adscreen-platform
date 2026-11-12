@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit",
     "test:media": "node --experimental-strip-types tests/media_validation_test.mjs",
     "test:device": "node --experimental-strip-types tests/device_api_test.mjs",
-    "test": "npm run test:media && npm run test:device"
+    "test": "npm run test:media && npm run test:device",
+    "seed:admin": "node scripts/seed-admin.mjs",
+    "wipe:dummy": "node scripts/wipe-dummy-data.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

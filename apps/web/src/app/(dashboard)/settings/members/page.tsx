@@ -60,7 +60,7 @@ export default async function MembersPage() {
                 </div>
                 <div>
                   <div className="text-xs font-bold text-slate-900">
-                    {(m.profiles as { display_name?: string } | null)?.display_name || (m.user_id === user?.id ? `${user?.email} (You)` : `User ${m.user_id.substring(0, 8)}...`)}
+                    {(m.profiles as { display_name?: string } | null)?.display_name || (m.user_id === user?.id ? "Authorized Operator (You)" : `User ${m.user_id.substring(0, 8)}...`)}
                   </div>
                   <div className="text-[11px] text-slate-400">
                     Joined: {new Date(m.created_at).toLocaleDateString()}

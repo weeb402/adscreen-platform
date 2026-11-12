@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <!-- Rounded Squircle Background -->
+  <rect width="48" height="48" rx="12" fill="#0A0A0A"/>
+  
+  <!-- Outer Red Glow Border -->
+  <rect x="1.5" y="1.5" width="45" height="45" rx="10.5" stroke="#D60002" stroke-width="2"/>
+
+  <!-- Standee Display Body -->
+  <rect x="11" y="7" width="26" height="31" rx="4" fill="#171717" stroke="#2A2A2A" stroke-width="1.5"/>
+
+  <!-- Standee Screen (Vivid Red Brand Display) -->
+  <rect x="13.5" y="9.5" width="21" height="26" rx="2.5" fill="#D60002"/>
+
+  <!-- Inner Brand Symbol: Bold White "A" -->
+  <path d="M24 14.5L17.5 28H21.2L22.6 24.8H25.4L26.8 28H30.5L24 14.5ZM24 18.5L24.8 22H23.2L24 18.5Z" fill="#FFFFFF"/>
+
+  <!-- Standee Stand & Base -->
+  <rect x="22.5" y="38" width="3" height="2.5" fill="#525252"/>
+  <rect x="14" y="40.5" width="20" height="2.5" rx="1.25" fill="#FFFFFF"/>
+</svg>

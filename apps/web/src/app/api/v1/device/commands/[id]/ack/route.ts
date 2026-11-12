@@ -1,44 +1,94 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { authenticateDeviceRequest } from "@/lib/device/auth";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { verifyDeviceToken } from "@/lib/device/auth";
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: commandId } = await params;
-  const authHeader = request.headers.get("authorization");
-  const deviceIdHeader = request.headers.get("x-device-id");
 
-  const auth = await authenticateDeviceRequest(authHeader, deviceIdHeader);
-  if (auth.error) {
+  const auth = await verifyDeviceToken(request);
+  if ("error" in auth) {
     return NextResponse.json({ error: auth.error }, { status: auth.error.status });
   }
 
-  const device = auth.device!;
-  const supabase = await createClient();
+  const { device } = auth;
+  const supabase = createAdminClient();
 
   try {
-    const body = await request.json();
+    const body = await request.json().catch(() => ({}));
     const status = body.status === "succeeded" ? "succeeded" : "failed";
-    const resultMessage = typeof body.result_message === "string" ? body.result_message : null;
+    const resultMessage =
+      typeof body.result_message === "string" ? body.result_message : null;
+    const nowIso = new Date().toISOString();
 
+    // Update the command only if it belongs to this device in this org.
     const { data, error } = await supabase
       .from("device_commands")
       .update({
         status,
         result_message: resultMessage,
-        acked_at: new Date().toISOString(),
+        acked_at: nowIso,
       })
       .eq("id", commandId)
       .eq("device_id", device.id)
+      .eq("org_id", device.org_id)
       .select()
       .maybeSingle();
 
-    if (error || !data) {
+    if (error) {
       return NextResponse.json(
-        { error: { code: "NOT_FOUND", message: "Command not found or does not belong to device" } },
+        { error: { code: "DB_ERROR", message: error.message } },
+        { status: 500 }
+      );
+    }
+
+    if (!data) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "NOT_FOUND",
+            message: "Command not found or does not belong to device",
+          },
+        },
         { status: 404 }
+      );
+    }
+
+    // Persist telemetry acknowledgement in device_events. This table has no
+    // client policies; the service-role client is required.
+    const idempotencyKey =
+      typeof body.idempotency_key === "string" && body.idempotency_key.trim()
+        ? `ack:${body.idempotency_key.trim()}`
+        : `ack:${commandId}`;
+
+    const { error: eventError } = await supabase.from("device_events").upsert(
+      {
+        org_id: device.org_id,
+        device_id: device.id,
+        idempotency_key: idempotencyKey,
+        kind: "command_ack",
+        payload: {
+          command_id: commandId,
+          command_type: data.type,
+          status,
+          result_message: resultMessage,
+        },
+        occurred_at: nowIso,
+      },
+      { onConflict: "device_id,idempotency_key", ignoreDuplicates: true }
+    );
+
+    if (eventError) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "EVENT_INSERT_FAILED",
+            message: `Acknowledgement event could not be persisted: ${eventError.message}`,
+          },
+        },
+        { status: 500 }
       );
     }
 

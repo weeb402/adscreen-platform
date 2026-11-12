@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export interface StorageUploadResult {
   uploadUrl: string;
@@ -15,7 +15,7 @@ export class SupabaseStorageProvider implements StorageProvider {
   private bucketName = "media";
 
   async createSignedUploadUrl(orgId: string, filename: string): Promise<StorageUploadResult> {
-    const supabase = await createClient();
+    const supabase = createAdminClient();
     const sanitizedFilename = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
     const uniqueName = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}-${sanitizedFilename}`;
     const storagePath = `${orgId}/${uniqueName}`;
@@ -35,7 +35,7 @@ export class SupabaseStorageProvider implements StorageProvider {
   }
 
   async getSignedDownloadUrl(path: string, expiresInSeconds: number = 3600): Promise<string> {
-    const supabase = await createClient();
+    const supabase = createAdminClient();
     const { data, error } = await supabase.storage
       .from(this.bucketName)
       .createSignedUrl(path, expiresInSeconds);
@@ -48,7 +48,7 @@ export class SupabaseStorageProvider implements StorageProvider {
   }
 
   async deleteFile(path: string): Promise<void> {
-    const supabase = await createClient();
+    const supabase = createAdminClient();
     const { error } = await supabase.storage
       .from(this.bucketName)
       .remove([path]);

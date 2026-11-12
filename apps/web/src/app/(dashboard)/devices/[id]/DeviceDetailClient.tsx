@@ -21,6 +21,7 @@ import {
   Send,
   AlertTriangle,
   CheckCircle2,
+  AlertCircle,
   XCircle,
   Copy,
   Check,
@@ -51,7 +52,7 @@ export default function DeviceDetailClient({
   const [events] = useState(initialEvents);
 
   const [isSendingCommand, setIsSendingCommand] = useState(false);
-  const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
+  const [commandFeedback, setCommandFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // Recovery code modal
   const [showRecoveryModal, setShowRecoveryModal] = useState(false);
@@ -80,10 +81,10 @@ export default function DeviceDetailClient({
     setIsSendingCommand(false);
 
     if (res.error) {
-      setCommandFeedback(`Error: ${res.error}`);
+      setCommandFeedback({ text: `Error: ${res.error}`, isError: true });
     } else if (res.command) {
       setCommands([res.command, ...commands]);
-      setCommandFeedback(`Command "${type}" queued successfully.`);
+      setCommandFeedback({ text: `Command "${type}" queued successfully.`, isError: false });
       setTimeout(() => setCommandFeedback(null), 4000);
     }
   };
@@ -209,9 +210,19 @@ export default function DeviceDetailClient({
       </div>
 
       {commandFeedback && (
-        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4" />
-          {commandFeedback}
+        <div
+          className={`p-3 rounded-lg text-xs font-medium flex items-center gap-2 ${
+            commandFeedback.isError
+              ? "bg-red-50 border border-red-200 text-red-800"
+              : "bg-emerald-50 border border-emerald-200 text-emerald-800"
+          }`}
+        >
+          {commandFeedback.isError ? (
+            <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+          )}
+          {commandFeedback.text}
         </div>
       )}
 

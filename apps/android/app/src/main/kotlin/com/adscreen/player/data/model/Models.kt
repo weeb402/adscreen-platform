@@ -2,6 +2,7 @@ package com.adscreen.player.data.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class ClaimRequest(
@@ -36,10 +37,15 @@ data class ManifestItem(
 
 @Serializable
 data class ManifestResponse(
+    @SerialName("device_id") val deviceId: String? = null,
+    @SerialName("org_id") val orgId: String? = null,
     @SerialName("campaign_id") val campaignId: String? = null,
     @SerialName("campaign_name") val campaignName: String? = null,
     @SerialName("playlist_id") val playlistId: String? = null,
     @SerialName("playlist_name") val playlistName: String? = null,
+    @SerialName("paused") val paused: Boolean = false,
+    @SerialName("kiosk_desired") val kioskDesired: Boolean = true,
+    @SerialName("orientation") val orientation: String = "auto",
     @SerialName("items") val items: List<ManifestItem> = emptyList(),
     @SerialName("synced_at") val syncedAt: String? = null
 )
@@ -58,14 +64,39 @@ data class HeartbeatRequest(
 data class HeartbeatResponse(
     @SerialName("server_time") val serverTime: String = "",
     @SerialName("commands_pending") val commandsPending: Boolean = false,
-    @SerialName("kiosk_desired") val kioskDesired: Boolean = true
+    @SerialName("kiosk_desired") val kioskDesired: Boolean = true,
+    @SerialName("paused") val paused: Boolean = false
+)
+
+@Serializable
+data class UpdateCheckRequest(
+    @SerialName("platform") val platform: String = "android",
+    @SerialName("current_version_code") val currentVersionCode: Int
+)
+
+@Serializable
+data class AppRelease(
+    @SerialName("version_code") val versionCode: Int,
+    @SerialName("version_name") val versionName: String,
+    @SerialName("download_url") val downloadUrl: String,
+    @SerialName("sha256_checksum") val sha256Checksum: String? = null,
+    @SerialName("mandatory") val mandatory: Boolean = false,
+    @SerialName("published_at") val publishedAt: String? = null
+)
+
+@Serializable
+data class UpdateCheckResponse(
+    @SerialName("update_available") val updateAvailable: Boolean = false,
+    @SerialName("platform") val platform: String = "android",
+    @SerialName("current_version_code") val currentVersionCode: Int = 0,
+    @SerialName("release") val release: AppRelease? = null
 )
 
 @Serializable
 data class CommandItem(
     @SerialName("id") val id: String,
-    @SerialName("type") val type: String, // sync_now, pause, resume, clear_cache, enter_kiosk, exit_kiosk, reboot
-    @SerialName("payload") val payload: Map<String, String> = emptyMap(),
+    @SerialName("type") val type: String, // play, pause, resume, stop, sync_now, enter_kiosk, exit_kiosk, reboot
+    @SerialName("payload") val payload: JsonObject = JsonObject(emptyMap()),
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("expires_at") val expiresAt: String? = null
 )

@@ -6,21 +6,21 @@ export default function AuthLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen flex flex-col justify-center items-center p-4 bg-ivory-100 text-stone-900">
+    <div className="min-h-screen flex flex-col justify-center items-center p-4 bg-white text-neutral-900 font-sans">
       <div className="w-full max-w-md">
         <div className="text-center mb-8 flex flex-col items-center">
-          <Logo size="lg" href="/" className="mb-3" />
-          <p className="text-xs text-stone-500 font-medium">
-            Commercial Digital Advertising &amp; Dedicated Standee Network
+          <Logo size="lg" href="http://localhost:3001" className="mb-3" />
+          <p className="text-xs text-neutral-500 font-medium">
+            Commercial Digital Advertising &amp; Standee Management
           </p>
         </div>
 
-        <div className="bg-white border border-ivory-300 rounded-2xl p-8 shadow-sm shadow-stone-200/50">
+        <div className="bg-white border border-neutral-200 rounded-2xl p-8 shadow-sm">
           {children}
         </div>
 
-        <div className="text-center mt-6 text-[11px] text-stone-400">
-          &copy; {new Date().getFullYear()} AdScreen Platform. Dedicated Standee &amp; Screen Management.
+        <div className="text-center mt-6 text-[11px] text-neutral-400">
+          &copy; {new Date().getFullYear()} AdScreen Platform.
         </div>
       </div>
     </div>

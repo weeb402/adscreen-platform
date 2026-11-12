@@ -30,38 +30,59 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const protectedPaths = [
-    "/dashboard",
-    "/devices",
-    "/groups",
-    "/media",
-    "/playlists",
-    "/campaigns",
-    "/commands",
-    "/analytics",
-    "/settings",
-  ];
+  const pathname = request.nextUrl.pathname;
 
-  const isProtectedPath = protectedPaths.some((p) =>
-    request.nextUrl.pathname.startsWith(p)
-  );
+  const isSuperAdmin =
+    user?.user_metadata?.role === "super_admin" ||
+    user?.user_metadata?.role === "admin";
 
-  const isAuthPath =
-    request.nextUrl.pathname.startsWith("/login") ||
-    request.nextUrl.pathname.startsWith("/signup") ||
-    request.nextUrl.pathname.startsWith("/forgot-password");
+  const isClient = user?.user_metadata?.role === "client";
 
-  if (!user && isProtectedPath) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    url.searchParams.set("redirectTo", request.nextUrl.pathname);
-    return NextResponse.redirect(url);
+  // 1. Guard /api/admin/* endpoints
+  if (pathname.startsWith("/api/admin")) {
+    if (!user) {
+      return NextResponse.json({ error: "UNAUTHORIZED", message: "Authentication required." }, { status: 401 });
+    }
+    if (!isSuperAdmin) {
+      return NextResponse.json({ error: "FORBIDDEN", message: "Super Admin privileges required." }, { status: 403 });
+    }
   }
 
-  if (user && isAuthPath) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
-    return NextResponse.redirect(url);
+  // 2. Guard /admin routes
+  if (pathname.startsWith("/admin")) {
+    if (!user) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.searchParams.set("portal", "admin");
+      url.searchParams.set("redirectTo", pathname);
+      return NextResponse.redirect(url);
+    }
+    if (!isSuperAdmin) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/client";
+      url.searchParams.set("error", "Access denied. Super Admin Portal is restricted to platform administrators.");
+      return NextResponse.redirect(url);
+    }
+  }
+
+  // 3. Guard /client routes
+  if (pathname.startsWith("/client")) {
+    if (!user) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.searchParams.set("portal", "client");
+      url.searchParams.set("redirectTo", pathname);
+      return NextResponse.redirect(url);
+    }
+  }
+
+  // 4. Authenticated users visiting /login
+  if (pathname === "/login") {
+    if (user) {
+      const url = request.nextUrl.clone();
+      url.pathname = isSuperAdmin ? "/admin" : "/client";
+      return NextResponse.redirect(url);
+    }
   }
 
   return supabaseResponse;

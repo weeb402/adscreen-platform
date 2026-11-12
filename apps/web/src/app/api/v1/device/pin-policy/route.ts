@@ -1,18 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { authenticateDeviceRequest } from "@/lib/device/auth";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { verifyDeviceToken } from "@/lib/device/auth";
 
 export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-  const deviceIdHeader = request.headers.get("x-device-id");
-
-  const auth = await authenticateDeviceRequest(authHeader, deviceIdHeader);
-  if (auth.error) {
+  const auth = await verifyDeviceToken(request);
+  if ("error" in auth) {
     return NextResponse.json({ error: auth.error }, { status: auth.error.status });
   }
 
-  const device = auth.device!;
-  const supabase = await createClient();
+  const { device } = auth;
+  const supabase = createAdminClient();
 
   const { data: policy, error } = await supabase
     .from("device_pin_policies")
@@ -31,7 +28,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  // Convert buffer/bytea to hex string if needed
+  // Convert Postgres bytea to hex strings for the Android client.
   let saltHex = "";
   let pinHashHex = "";
 

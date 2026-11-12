@@ -1,7 +1,10 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { isPlatformAdminUser } from "@/lib/auth/guards";
 import { Sidebar } from "@/components/dashboard/Sidebar";
 import { TopBar } from "@/components/dashboard/TopBar";
+
+const LEGACY_ORG_ROLES = new Set(["owner", "admin", "editor", "viewer"]);
 
 export default async function DashboardLayout({
   children,
@@ -18,44 +21,42 @@ export default async function DashboardLayout({
     redirect("/login");
   }
 
-  // Fetch the user's active organization membership
-  let { data: member } = await supabase
+  const isPlatformAdmin = isPlatformAdminUser(user);
+
+  // Fetch the user's organization membership. Never auto-provision here: a
+  // super_admin signing in must not accidentally create a personal org.
+  const { data: member } = await supabase
     .from("org_members")
     .select("role, organizations(id, name, slug)")
     .eq("user_id", user.id)
     .limit(1)
     .maybeSingle();
 
-  // If user has no organization yet (e.g. freshly verified email after signup), auto-provision
   if (!member) {
-    const rawOrgName = (user.user_metadata?.org_name as string)?.trim() || "DH Infotech";
-    const orgSlug =
-      rawOrgName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "my-organization";
-
-    await supabase.rpc("create_organization_for_user", {
-      org_name: rawOrgName,
-      org_slug: `${orgSlug}-${Math.random().toString(36).substring(2, 6)}`,
-    });
-
-    const refetched = await supabase
-      .from("org_members")
-      .select("role, organizations(id, name, slug)")
-      .eq("user_id", user.id)
-      .limit(1)
-      .maybeSingle();
-
-    member = refetched.data;
+    // Platform admins belong in /admin; client accounts without an org are
+    // provisioned by a platform admin and should use /client.
+    redirect(isPlatformAdmin ? "/admin" : "/client");
   }
 
-  const orgData = (member as { role: string; organizations: { id: string; name: string; slug: string } | null } | null)?.organizations;
-  const orgName = orgData?.name || "DH Infotech";
-  const role = member?.role || "owner";
+  if (!LEGACY_ORG_ROLES.has(member.role)) {
+    redirect(isPlatformAdmin ? "/admin" : "/client");
+  }
+
+  const orgRelation = (
+    member as unknown as {
+      role: string;
+      organizations:
+        | { id: string; name: string; slug: string }
+        | { id: string; name: string; slug: string }[]
+        | null;
+    }
+  ).organizations;
+  const orgData = Array.isArray(orgRelation) ? orgRelation[0] || null : orgRelation;
+  const orgName = orgData?.name || (isPlatformAdmin ? "Platform HQ" : "My Network");
+  const role = member.role;
 
   return (
-    <div className="min-h-screen flex bg-ivory-100 text-stone-900 selection:bg-coral-100 selection:text-coral-900">
+    <div className="min-h-screen flex bg-white text-neutral-900 selection:bg-red-100 selection:text-red-900 font-sans">
       <Sidebar userEmail={user.email || "Operator"} orgName={orgName} role={role} />
       <div className="flex-1 flex flex-col min-w-0">
         <TopBar orgName={orgName} />

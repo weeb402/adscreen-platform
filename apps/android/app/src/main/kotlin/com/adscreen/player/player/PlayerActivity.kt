@@ -1,6 +1,8 @@
 package com.adscreen.player.player
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
@@ -31,6 +33,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.adscreen.player.BuildConfig
@@ -39,7 +43,9 @@ import com.adscreen.player.core.crypto.KeyStoreManager
 import com.adscreen.player.core.crypto.PinVerifier
 import com.adscreen.player.data.api.DeviceApiClient
 import com.adscreen.player.data.cache.AssetCacheManager
+import com.adscreen.player.data.cache.MediaCacheManager
 import com.adscreen.player.data.db.LocalDatabase
+import com.adscreen.player.data.model.AppRelease
 import com.adscreen.player.data.model.EventsBatchRequest
 import com.adscreen.player.data.model.HeartbeatRequest
 import com.adscreen.player.data.model.ManifestItem
@@ -74,10 +80,15 @@ class PlayerActivity : ComponentActivity() {
     private val activePlaylist = mutableStateListOf<ManifestItem>()
     private val currentItemIndex = mutableIntStateOf(0)
     private val isKioskActiveState = mutableStateOf(false)
+    private val isPausedState = mutableStateOf(false)
 
     // PIN modal
     private val showPinDialog = mutableStateOf(false)
     private val pinError = mutableStateOf<String?>(null)
+
+    // OTA update dialog
+    private val availableRelease = mutableStateOf<AppRelease?>(null)
+    private var dismissedUpdateVersionCode = 0
 
     // Hidden gesture: 5 corner taps in 3 seconds
     private val cornerTapTimes = mutableListOf<Long>()
@@ -123,6 +134,8 @@ class PlayerActivity : ComponentActivity() {
                     } else {
                         val playlist = activePlaylist
                         val currentIndex by remember { currentItemIndex }
+                        val isPaused by remember { isPausedState }
+                        val updateRelease by remember { availableRelease }
                         val currentItem = playlist.getOrNull(currentIndex)
 
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -130,6 +143,7 @@ class PlayerActivity : ComponentActivity() {
                                 PlayerItemView(
                                     item = currentItem,
                                     cacheManager = cacheManager,
+                                    isPaused = isPaused,
                                     onItemFinished = {
                                         advanceNextItem()
                                     }
@@ -158,6 +172,22 @@ class PlayerActivity : ComponentActivity() {
                                     onDismiss = {
                                         showPinDialog.value = false
                                         pinError.value = null
+                                    }
+                                )
+                            }
+
+                            val release = updateRelease
+                            if (release != null) {
+                                UpdateAvailableDialog(
+                                    release = release,
+                                    onDownload = { openUpdateDownload(release) },
+                                    onDismiss = if (release.mandatory) {
+                                        null
+                                    } else {
+                                        {
+                                            dismissedUpdateVersionCode = release.versionCode
+                                            availableRelease.value = null
+                                        }
                                     }
                                 )
                             }
@@ -207,7 +237,8 @@ class PlayerActivity : ComponentActivity() {
             try {
                 val manifest = json.decodeFromString<ManifestResponse>(cached.second)
                 activePlaylist.clear()
-                activePlaylist.addAll(manifest.items)
+                activePlaylist.addAll(manifest.items.sortedBy { it.orderIndex })
+                isPausedState.value = manifest.paused
             } catch (e: Exception) {
                 // Ignore parse error on stale cache
             }
@@ -219,10 +250,57 @@ class PlayerActivity : ComponentActivity() {
         // 3. Start background telemetry & heartbeat loop
         startHeartbeatLoop()
 
-        // 4. Mark clean run after 10 seconds of stability
+        // 4. Check for a published APK update and keep checking periodically.
+        startUpdateCheckLoop()
+
+        // 5. Mark clean run after 10 seconds of stability
         lifecycleScope.launch {
             delay(10000)
             kioskManager.recordCleanRun()
+        }
+    }
+
+    private fun startUpdateCheckLoop() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            delay(5_000)
+            while (isActive) {
+                try {
+                    val serverUrl = keyStoreManager.getServerUrl()
+                    val deviceId = keyStoreManager.getDeviceId()
+                    val secret = keyStoreManager.getDeviceSecret()
+                    if (deviceId != null && secret != null) {
+                        apiClient.checkForUpdate(
+                            serverUrl = serverUrl,
+                            deviceId = deviceId,
+                            deviceSecret = secret,
+                            currentVersionCode = BuildConfig.VERSION_CODE,
+                            platform = "android"
+                        ).onSuccess { response ->
+                            val release = response.release
+                            if (
+                                response.updateAvailable &&
+                                release != null &&
+                                release.versionCode > dismissedUpdateVersionCode
+                            ) {
+                                withContext(Dispatchers.Main) {
+                                    availableRelease.value = release
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    // Offline or update endpoint unavailable: retry next cycle.
+                }
+                delay(6 * 60 * 60 * 1000L)
+            }
+        }
+    }
+
+    private fun openUpdateDownload(release: AppRelease) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.downloadUrl)))
+        } catch (e: Exception) {
+            // The dialog remains available so the operator can retry.
         }
     }
 
@@ -260,8 +338,9 @@ class PlayerActivity : ComponentActivity() {
 
                     withContext(Dispatchers.Main) {
                         activePlaylist.clear()
-                        activePlaylist.addAll(manifest.items)
+                        activePlaylist.addAll(manifest.items.sortedBy { it.orderIndex })
                         currentItemIndex.intValue = 0
+                        isPausedState.value = manifest.paused
                     }
                 }
                 is DeviceApiClient.ManifestResult.NotModified -> {
@@ -297,8 +376,26 @@ class PlayerActivity : ComponentActivity() {
                     )
 
                     val hbResult = apiClient.heartbeat(serverUrl, deviceId, secret, heartbeatReq)
-                    hbResult.onSuccess { resp ->
-                        if (resp.commandsPending) {
+                    val hb = hbResult.getOrNull()
+                    if (hb != null) {
+                        withContext(Dispatchers.Main) {
+                            isPausedState.value = hb.paused
+
+                            // Honor the server's persisted desired kiosk state.
+                            // The API always returns a boolean (never null), so
+                            // a missing field can no longer kick the device out
+                            // of kiosk mode.
+                            if (hb.kioskDesired) {
+                                if (!kioskManager.isKioskActive()) {
+                                    kioskManager.enterKiosk(this@PlayerActivity)
+                                }
+                            } else if (kioskManager.isKioskActive()) {
+                                kioskManager.exitKiosk(this@PlayerActivity)
+                            }
+                            isKioskActiveState.value = kioskManager.isKioskActive()
+                        }
+
+                        if (hb.commandsPending) {
                             processPendingCommands(serverUrl, deviceId, secret)
                         }
                     }
@@ -320,9 +417,42 @@ class PlayerActivity : ComponentActivity() {
                 var succeeded = true
                 var msg: String? = null
 
-                when (cmd.type) {
+                // Older portal versions queued "start"; canonicalize it.
+                val commandType = if (cmd.type == "start") "play" else cmd.type
+
+                when (commandType) {
                     "sync_now" -> syncManifest()
-                    "clear_cache" -> cacheManager.clearAll()
+                    "clear_cache" -> {
+                        cacheManager.clearAll()
+                        MediaCacheManager.clear()
+                        syncManifest()
+                    }
+                    "play" -> {
+                        withContext(Dispatchers.Main) {
+                            isPausedState.value = false
+                            if (!kioskManager.isKioskActive()) {
+                                kioskManager.enterKiosk(this@PlayerActivity)
+                            }
+                            isKioskActiveState.value = kioskManager.isKioskActive()
+                        }
+                    }
+                    "resume" -> {
+                        withContext(Dispatchers.Main) {
+                            isPausedState.value = false
+                        }
+                    }
+                    "pause" -> {
+                        withContext(Dispatchers.Main) {
+                            isPausedState.value = true
+                        }
+                    }
+                    "stop" -> {
+                        withContext(Dispatchers.Main) {
+                            isPausedState.value = true
+                            kioskManager.exitKiosk(this@PlayerActivity)
+                            isKioskActiveState.value = kioskManager.isKioskActive()
+                        }
+                    }
                     "enter_kiosk" -> {
                         withContext(Dispatchers.Main) {
                             kioskManager.enterKiosk(this@PlayerActivity)
@@ -336,11 +466,13 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                     "reboot" -> {
-                        // Attempt reboot if DO
+                        // Attempt reboot if device owner; otherwise report the
+                        // capability limitation honestly.
+                        msg = "Reboot requires device owner privileges"
                     }
                     else -> {
                         succeeded = false
-                        msg = "Unknown command type"
+                        msg = "Unknown command type: ${cmd.type}"
                     }
                 }
 
@@ -373,7 +505,7 @@ class PlayerActivity : ComponentActivity() {
                 mediaId = prevItem.mediaId,
                 campaignId = null,
                 playlistId = null,
-                startedAt = System.currentTimeMillis().toString(),
+                startedAt = java.time.Instant.now().toString(),
                 durationMs = prevItem.durationMs,
                 completed = true
             )
@@ -445,6 +577,7 @@ class PlayerActivity : ComponentActivity() {
 fun PlayerItemView(
     item: ManifestItem,
     cacheManager: AssetCacheManager,
+    isPaused: Boolean,
     onItemFinished: () -> Unit
 ) {
     val context = LocalContext.current
@@ -456,19 +589,34 @@ fun PlayerItemView(
                 ?: item.url?.let { android.net.Uri.parse(it) }
 
             val exoPlayer = remember(item.id, videoUri) {
-                ExoPlayer.Builder(context).build().apply {
+                val builder = ExoPlayer.Builder(context)
+                if (cachedFile == null) {
+                    builder.setMediaSourceFactory(
+                        DefaultMediaSourceFactory(
+                            MediaCacheManager.getDataSourceFactory(context)
+                        )
+                    )
+                }
+                builder.build().apply {
+                    // Assign a slot length via duration_ms and loop the media
+                    // within that slot so short clips fill the full ad time.
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    playWhenReady = !isPaused
                     if (videoUri != null) {
                         setMediaItem(MediaItem.fromUri(videoUri))
                         prepare()
-                        playWhenReady = true
-                        addListener(object : Player.Listener {
-                            override fun onPlaybackStateChanged(state: Int) {
-                                if (state == Player.STATE_ENDED) {
-                                    onItemFinished()
-                                }
-                            }
-                        })
                     }
+                }
+            }
+
+            LaunchedEffect(exoPlayer, isPaused) {
+                exoPlayer.playWhenReady = !isPaused
+            }
+
+            LaunchedEffect(item.id, isPaused) {
+                if (!isPaused) {
+                    delay(item.durationMs.toLong().coerceAtLeast(1000L))
+                    onItemFinished()
                 }
             }
 
@@ -483,6 +631,13 @@ fun PlayerItemView(
                     PlayerView(ctx).apply {
                         player = exoPlayer
                         useController = false
+                        resizeMode =
+                            if (item.fitMode == "cover") {
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            } else {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
                         layoutParams = FrameLayout.LayoutParams(
                             FrameLayout.LayoutParams.MATCH_PARENT,
                             FrameLayout.LayoutParams.MATCH_PARENT
@@ -497,9 +652,11 @@ fun PlayerItemView(
             val cachedFile = cacheManager.getLocalFile(item.sha256)
             val imageModel = cachedFile ?: item.url
 
-            LaunchedEffect(item.id) {
-                delay(item.durationMs.toLong().coerceAtLeast(1000L))
-                onItemFinished()
+            LaunchedEffect(item.id, isPaused) {
+                if (!isPaused) {
+                    delay(item.durationMs.toLong().coerceAtLeast(1000L))
+                    onItemFinished()
+                }
             }
 
             AsyncImage(
@@ -513,9 +670,11 @@ fun PlayerItemView(
         "website", "instagram" -> {
             val targetUrl = item.url ?: "about:blank"
 
-            LaunchedEffect(item.id) {
-                delay(item.durationMs.toLong().coerceAtLeast(1000L))
-                onItemFinished()
+            LaunchedEffect(item.id, isPaused) {
+                if (!isPaused) {
+                    delay(item.durationMs.toLong().coerceAtLeast(1000L))
+                    onItemFinished()
+                }
             }
 
             AndroidView(
@@ -550,6 +709,50 @@ fun PlayerItemView(
             FallbackReadyScreen()
         }
     }
+}
+
+@Composable
+fun UpdateAvailableDialog(
+    release: AppRelease,
+    onDownload: () -> Unit,
+    onDismiss: (() -> Unit)?
+) {
+    AlertDialog(
+        onDismissRequest = { onDismiss?.invoke() },
+        title = {
+            Text(
+                text = if (release.mandatory) "Required Update" else "Update Available",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column {
+                Text("AdScreen Player ${release.versionName} is available.")
+                if (release.mandatory) {
+                    Text(
+                        text = "This update is required to keep this screen connected.",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDownload) {
+                Text("Download")
+            }
+        },
+        dismissButton = if (onDismiss != null) {
+            {
+                TextButton(onClick = onDismiss) {
+                    Text("Later")
+                }
+            }
+        } else {
+            null
+        }
+    )
 }
 
 @Composable

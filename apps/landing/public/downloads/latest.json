@@ -1,0 +1,19 @@
+{
+  "version": "1.0.0",
+  "versionCode": 1,
+  "android": {
+    "fileName": "app-debug.apk",
+    "sizeBytes": 15033974,
+    "sha256": "f05df320a9851aedc39c67308f5afb9ec2546a5644fe6609bb98cfaeabd88431",
+    "minOs": "Android 8.0+",
+    "downloadUrl": "/downloads/app-debug.apk"
+  },
+  "windows": {
+    "fileName": "AdScreen-Windows-Player.zip",
+    "sizeBytes": 1044,
+    "sha256": "610855c0f3abdf8abc26a76e20821ed8c8f49ded04c1b00cf60f7cdd9477d175",
+    "minOs": "Windows 10 / 11",
+    "downloadUrl": "/downloads/AdScreen-Windows-Player.zip"
+  },
+  "releasedAt": "2026-11-06T11:00:00.000Z"
+}

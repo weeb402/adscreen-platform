@@ -3,6 +3,10 @@
 import crypto from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { broadcastDeviceCommand } from "@/lib/device/broadcast";
+import { requireOrgScope, requireRole } from "@/lib/auth/guards";
+import { logAuditEvent } from "@/lib/db/saas-store";
 import {
   hashSha256,
   hashPinPbkdf2,
@@ -10,15 +14,45 @@ import {
   computeRecoveryCode,
 } from "@/lib/device/auth";
 
-const PAIRING_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // No 0, 1, I, O to avoid visual confusion
+const PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-function generatePairingCode(length = 6): string {
-  let code = "";
-  const bytes = crypto.randomBytes(length);
-  for (let i = 0; i < length; i++) {
-    code += PAIRING_CHARS[bytes[i] % PAIRING_CHARS.length];
-  }
-  return code;
+function generatePairingCode(): string {
+  // 8-character uppercase code, formatted XXXX-XXXX for touch/keypad entry.
+  const part = () =>
+    Array.from(
+      { length: 4 },
+      () => PAIRING_ALPHABET[crypto.randomInt(0, PAIRING_ALPHABET.length)]
+    ).join("");
+  return `${part()}-${part()}`;
+}
+
+function pairingCodeHashes(code: string): string[] {
+  const compact = code.replace(/[^A-Z0-9]/g, "").toUpperCase();
+  return [hashSha256(code.toUpperCase()), hashSha256(compact)];
+}
+
+// Must match the public.command_type enum (plus the canonical play/stop values
+// added by the manifest/command alignment migration).
+const VALID_COMMAND_TYPES = new Set([
+  "sync_now",
+  "play",
+  "pause",
+  "resume",
+  "stop",
+  "restart_player",
+  "clear_cache",
+  "enter_kiosk",
+  "exit_kiosk",
+  "update_pin_policy",
+  "set_orientation",
+  "rotate_secret",
+  "reboot",
+]);
+
+function normalizeCommandType(rawType: string): string | null {
+  const type = (rawType || "").trim();
+  if (type === "start") return "play";
+  return VALID_COMMAND_TYPES.has(type) ? type : null;
 }
 
 export async function createDevice(formData: {
@@ -37,7 +71,7 @@ export async function createDevice(formData: {
   }
 
   const { data: member } = await supabase
-    .from("organization_members")
+    .from("org_members")
     .select("org_id, role")
     .eq("user_id", user.id)
     .single();
@@ -47,13 +81,17 @@ export async function createDevice(formData: {
   }
 
   // 1. Create Device row
+  const isLandscape = formData.notes?.toLowerCase().includes("landscape");
   const { data: device, error: devError } = await supabase
     .from("devices")
     .insert({
       org_id: member.org_id,
       name: formData.name.trim(),
-      notes: formData.notes?.trim() || null,
       group_id: formData.group_id || null,
+      orientation: isLandscape ? "landscape" : "portrait",
+      hardware_info: {
+        notes: formData.notes?.trim() || null,
+      },
       status: "pending",
       kiosk_desired: true,
     })
@@ -64,17 +102,21 @@ export async function createDevice(formData: {
     return { error: devError?.message || "Failed to create device" };
   }
 
-  // 2. Generate 6-char pairing code
+  // 2. Generate 8-character pairing code
   const pairingCode = generatePairingCode();
-  const codeHash = hashSha256(pairingCode);
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString(); // 15 minutes
 
-  const { error: codeError } = await supabase.from("pairing_codes").insert({
-    org_id: member.org_id,
-    device_id: device.id,
-    code_hash: codeHash,
-    expires_at: expiresAt,
-  });
+  const adminSupabase = createAdminClient();
+
+  // Store hashes for both canonical forms (dashed + compact).
+  const { error: codeError } = await adminSupabase.from("pairing_codes").insert(
+    pairingCodeHashes(pairingCode).map((codeHash) => ({
+      org_id: member.org_id,
+      device_id: device.id,
+      code_hash: codeHash,
+      expires_at: expiresAt,
+    }))
+  );
 
   if (codeError) {
     return { error: `Device created, but pairing code failed: ${codeError.message}` };
@@ -85,7 +127,7 @@ export async function createDevice(formData: {
   const salt = crypto.randomBytes(16);
   const pinHash = hashPinPbkdf2(pin, salt);
 
-  await supabase.from("device_pin_policies").insert({
+  await adminSupabase.from("device_pin_policies").insert({
     device_id: device.id,
     kdf: "PBKDF2WithHmacSHA256",
     kdf_params: { iterations: 210000, keyLength: 256 },
@@ -115,7 +157,7 @@ export async function getDevices() {
   if (!user) return [];
 
   const { data: member } = await supabase
-    .from("organization_members")
+    .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .single();
@@ -127,9 +169,10 @@ export async function getDevices() {
     .select(`
       id,
       name,
-      notes,
       group_id,
       status,
+      orientation,
+      hardware_info,
       app_version,
       kiosk_capability,
       kiosk_active,
@@ -145,7 +188,12 @@ export async function getDevices() {
     .eq("org_id", member.org_id)
     .order("created_at", { ascending: false });
 
-  return devices || [];
+  if (!devices) return [];
+
+  return devices.map((d) => ({
+    ...d,
+    notes: ((d.hardware_info as Record<string, unknown> | null)?.notes as string) || null,
+  }));
 }
 
 export async function getDeviceDetail(deviceId: string) {
@@ -190,60 +238,137 @@ export async function getDeviceDetail(deviceId: string) {
 }
 
 export async function sendDeviceCommand(deviceId: string, type: string, payload: Record<string, unknown> = {}) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const caller = await requireRole();
+  if (!caller.ok) return { error: caller.error };
 
-  if (!user) return { error: "Authentication required" };
+  const commandType = normalizeCommandType(type);
+  if (!commandType) {
+    return { error: `Unsupported command type: ${type}` };
+  }
 
-  const { data, error } = await supabase
+  const adminSupabase = createAdminClient();
+
+  const { data: device, error: deviceError } = await adminSupabase
+    .from("devices")
+    .select("id, org_id")
+    .eq("id", deviceId)
+    .maybeSingle();
+
+  if (deviceError) return { error: deviceError.message };
+
+  if (!device) {
+    return { error: "Device not found." };
+  }
+
+  const scope = await requireOrgScope(device.org_id, ["editor", "admin", "owner"]);
+  if (!scope.ok) return { error: scope.error };
+
+  // Update desired status on device record immediately & broadcast simultaneously
+  const deviceUpdatePayload: Record<string, unknown> = {};
+  if (commandType === "play" || commandType === "enter_kiosk") {
+    deviceUpdatePayload.kiosk_desired = true;
+    deviceUpdatePayload.kiosk_active = true;
+    deviceUpdatePayload.paused = false;
+  } else if (commandType === "stop") {
+    // Canonical stop behavior: leave kiosk and pause playback.
+    deviceUpdatePayload.kiosk_desired = false;
+    deviceUpdatePayload.kiosk_active = false;
+    deviceUpdatePayload.paused = true;
+  } else if (commandType === "exit_kiosk") {
+    // Leaving kiosk does not itself stop the ad loop.
+    deviceUpdatePayload.kiosk_desired = false;
+    deviceUpdatePayload.kiosk_active = false;
+  } else if (commandType === "pause") {
+    deviceUpdatePayload.paused = true;
+  } else if (commandType === "resume") {
+    deviceUpdatePayload.paused = false;
+  }
+
+  const updatePromise =
+    Object.keys(deviceUpdatePayload).length > 0
+      ? adminSupabase
+          .from("devices")
+          .update(deviceUpdatePayload)
+          .eq("id", deviceId)
+          .eq("org_id", device.org_id)
+      : Promise.resolve({ error: null });
+
+  const insertPromise = adminSupabase
     .from("device_commands")
     .insert({
+      org_id: device.org_id,
       device_id: deviceId,
-      type: type as any,
+      type: commandType as "sync_now",
       payload,
       status: "pending",
-      created_by: user.id,
+      created_by: caller.user.id,
       expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
     })
     .select()
     .single();
 
-  if (error) {
-    return { error: error.message };
+  const [updateResult, cmdResult] = await Promise.all([
+    updatePromise,
+    insertPromise,
+    broadcastDeviceCommand(deviceId, commandType, payload),
+  ]);
+
+  if (updateResult.error) {
+    return { error: updateResult.error.message };
+  }
+  if (cmdResult.error) {
+    return { error: cmdResult.error.message };
   }
 
+  await logAuditEvent({
+    orgId: device.org_id,
+    actorEmail: caller.user.email || "operator",
+    action: `device_command_${commandType}`,
+    entityType: "device",
+    entityId: deviceId,
+    metadata: { commandType, commandId: cmdResult.data?.id },
+  });
+
   revalidatePath(`/devices/${deviceId}`);
-  return { success: true, command: data };
+  return { success: true, command: cmdResult.data };
 }
 
 export async function generateNewPairingCode(deviceId: string) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Platform-role check only; the org role is enforced by requireOrgScope below.
+  const caller = await requireRole();
+  if (!caller.ok) return { error: caller.error };
 
-  if (!user) return { error: "Authentication required" };
-
-  const { data: device } = await supabase
+  const adminSupabase = createAdminClient();
+  const { data: device, error: deviceError } = await adminSupabase
     .from("devices")
     .select("org_id")
     .eq("id", deviceId)
-    .single();
+    .maybeSingle();
 
+  if (deviceError) return { error: deviceError.message };
   if (!device) return { error: "Device not found" };
 
+  const scope = await requireOrgScope(device.org_id, ["editor", "admin", "owner"]);
+  if (!scope.ok) return { error: scope.error };
+
+  // Invalidate any outstanding codes for this device first.
+  await adminSupabase
+    .from("pairing_codes")
+    .update({ used_at: new Date().toISOString() })
+    .eq("device_id", deviceId)
+    .is("used_at", null);
+
   const pairingCode = generatePairingCode();
-  const codeHash = hashSha256(pairingCode);
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
-  const { error } = await supabase.from("pairing_codes").insert({
-    org_id: device.org_id,
-    device_id: deviceId,
-    code_hash: codeHash,
-    expires_at: expiresAt,
-  });
+  const { error } = await adminSupabase.from("pairing_codes").insert(
+    pairingCodeHashes(pairingCode).map((codeHash) => ({
+      org_id: device.org_id,
+      device_id: deviceId,
+      code_hash: codeHash,
+      expires_at: expiresAt,
+    }))
+  );
 
   if (error) return { error: error.message };
 
@@ -252,13 +377,53 @@ export async function generateNewPairingCode(deviceId: string) {
 }
 
 export async function revokeDevice(deviceId: string) {
-  const supabase = await createClient();
+  // Platform-role check only; the org role is enforced by requireOrgScope below.
+  const caller = await requireRole();
+  if (!caller.ok) return { error: caller.error };
+
+  const adminSupabase = createAdminClient();
+  const { data: device, error: deviceError } = await adminSupabase
+    .from("devices")
+    .select("id, org_id")
+    .eq("id", deviceId)
+    .maybeSingle();
+
+  if (deviceError) return { error: deviceError.message };
+  if (!device) return { error: "Device not found." };
+
+  const scope = await requireOrgScope(device.org_id, ["editor", "admin", "owner"]);
+  if (!scope.ok) return { error: scope.error };
 
   const now = new Date().toISOString();
-  await Promise.all([
-    supabase.from("devices").update({ status: "revoked" }).eq("id", deviceId),
-    supabase.from("device_credentials").update({ revoked_at: now }).eq("device_id", deviceId),
+  const [{ error: deviceRevokeError }, { error: credentialError }] = await Promise.all([
+    adminSupabase
+      .from("devices")
+      .update({ status: "revoked", kiosk_desired: false, kiosk_active: false })
+      .eq("id", deviceId)
+      .eq("org_id", device.org_id),
+    adminSupabase
+      .from("device_credentials")
+      .update({ revoked_at: now })
+      .eq("device_id", deviceId),
   ]);
+
+  if (deviceRevokeError || credentialError) {
+    return { error: deviceRevokeError?.message || credentialError?.message || "Failed to revoke device." };
+  }
+
+  await adminSupabase
+    .from("pairing_codes")
+    .update({ used_at: now })
+    .eq("device_id", deviceId)
+    .is("used_at", null);
+
+  await logAuditEvent({
+    orgId: device.org_id,
+    actorEmail: scope.user.email || "operator",
+    action: "device_revoked",
+    entityType: "device",
+    entityId: deviceId,
+  });
 
   revalidatePath("/devices");
   revalidatePath(`/devices/${deviceId}`);
@@ -266,10 +431,38 @@ export async function revokeDevice(deviceId: string) {
 }
 
 export async function deleteDevice(deviceId: string) {
-  const supabase = await createClient();
-  const { error } = await supabase.from("devices").delete().eq("id", deviceId);
+  // Platform-role check only; the org role is enforced by requireOrgScope below.
+  const caller = await requireRole();
+  if (!caller.ok) return { error: caller.error };
+
+  const adminSupabase = createAdminClient();
+  const { data: device, error: deviceError } = await adminSupabase
+    .from("devices")
+    .select("id, org_id")
+    .eq("id", deviceId)
+    .maybeSingle();
+
+  if (deviceError) return { error: deviceError.message };
+  if (!device) return { error: "Device not found." };
+
+  const scope = await requireOrgScope(device.org_id, ["editor", "admin", "owner"]);
+  if (!scope.ok) return { error: scope.error };
+
+  const { error } = await adminSupabase
+    .from("devices")
+    .delete()
+    .eq("id", deviceId)
+    .eq("org_id", device.org_id);
 
   if (error) return { error: error.message };
+
+  await logAuditEvent({
+    orgId: device.org_id,
+    actorEmail: scope.user.email || "operator",
+    action: "device_deleted",
+    entityType: "device",
+    entityId: deviceId,
+  });
 
   revalidatePath("/devices");
   return { success: true };
@@ -319,7 +512,7 @@ export async function getDeviceGroups() {
   if (!user) return [];
 
   const { data: member } = await supabase
-    .from("organization_members")
+    .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .single();
@@ -344,7 +537,7 @@ export async function createDeviceGroup(name: string, description?: string) {
   if (!user) return { error: "Authentication required" };
 
   const { data: member } = await supabase
-    .from("organization_members")
+    .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .single();
@@ -368,11 +561,65 @@ export async function createDeviceGroup(name: string, description?: string) {
 }
 
 export async function deleteDeviceGroup(groupId: string) {
-  const supabase = await createClient();
-  const { error } = await supabase.from("device_groups").delete().eq("id", groupId);
+  // Platform-role check only; the org role is enforced by requireOrgScope below.
+  const caller = await requireRole();
+  if (!caller.ok) return { error: caller.error };
+
+  const adminSupabase = createAdminClient();
+  const { data: group, error: groupError } = await adminSupabase
+    .from("device_groups")
+    .select("id, org_id")
+    .eq("id", groupId)
+    .maybeSingle();
+
+  if (groupError) return { error: groupError.message };
+  if (!group) return { error: "Group not found." };
+
+  const scope = await requireOrgScope(group.org_id, ["editor", "admin", "owner"]);
+  if (!scope.ok) return { error: scope.error };
+
+  const { error } = await adminSupabase
+    .from("device_groups")
+    .delete()
+    .eq("id", groupId)
+    .eq("org_id", group.org_id);
 
   if (error) return { error: error.message };
 
   revalidatePath("/groups");
   return { success: true };
+}
+
+export async function toggleScreenPlayback(paused: boolean) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return { error: "Authentication required" };
+
+  const { data: member } = await supabase
+    .from("org_members")
+    .select("org_id")
+    .eq("user_id", user.id)
+    .single();
+
+  if (!member) return { error: "Organization required" };
+
+  const { data: updatedDevices, error } = await supabase
+    .from("devices")
+    .update({ paused })
+    .eq("org_id", member.org_id)
+    .select("id");
+
+  if (error) return { error: error.message };
+
+  if (updatedDevices && updatedDevices.length > 0) {
+    for (const d of updatedDevices) {
+      await broadcastDeviceCommand(d.id, paused ? "pause" : "resume");
+    }
+  }
+
+  revalidatePath("/dashboard");
+  return { success: true, paused };
 }

@@ -11,6 +11,8 @@
     "test:web": "pnpm --filter web test",
     "test:db": "node supabase/tests/run_tests.mjs",
     "test:media": "node --experimental-strip-types tests/media_validation_test.mjs",
+    "seed:admin": "pnpm --filter web seed:admin",
+    "wipe:dummy": "pnpm --filter web wipe:dummy",
     "lint": "pnpm --filter web lint",
     "build": "pnpm --filter web build"
   },

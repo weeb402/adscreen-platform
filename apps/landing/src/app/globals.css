@@ -1,0 +1,107 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --red: #D60002;
+  --red-dark: #B00002;
+  --white: #FFFFFF;
+  --black: #000000;
+  --ink: #111111;
+}
+
+html {
+  overflow-x: clip;
+}
+
+/* Lenis Recommended Performance Rules: Zero Jitter */
+html.lenis, html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+
+body {
+  background-color: var(--white);
+  color: var(--ink);
+  font-family: var(--font-dm-sans), system-ui, -apple-system, sans-serif;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Custom selection */
+::selection {
+  background-color: var(--red);
+  color: var(--white);
+}
+
+/* Marquee forwards (Row 1) */
+@keyframes marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  animation: marquee 28s linear infinite;
+  will-change: transform;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+/* Marquee reverse (Row 2) */
+@keyframes marquee-reverse {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.animate-marquee-reverse {
+  animation: marquee-reverse 32s linear infinite;
+  will-change: transform;
+}
+
+.animate-marquee-reverse:hover {
+  animation-play-state: paused;
+}
+
+/* Hide Next.js dev "N" indicator overlay in development */
+nextjs-portal,
+[data-nextjs-toast],
+[data-nextjs-dev-overlay-container],
+#__next-build-watcher {
+  display: none !important;
+}
+
+/* Motion policy: respect user override or OS reduced motion */
+html[data-motion="reduced"] .motion-scale,
+html[data-motion="reduced"] .motion-tilt,
+html[data-motion="reduced"] .motion-float {
+  transform: none !important;
+  transition: opacity 0.3s ease, color 0.3s ease, background-color 0.3s ease !important;
+}
+
+html[data-motion="reduced"] .animate-marquee,
+html[data-motion="reduced"] .animate-marquee-reverse {
+  animation-play-state: paused !important;
+}

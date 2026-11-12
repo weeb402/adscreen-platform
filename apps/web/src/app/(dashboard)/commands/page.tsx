@@ -1,9 +1,5 @@
-import { getAllCommands } from "@/app/commands/actions";
-import CommandCenterClient from "./CommandCenterClient";
+import { redirect } from "next/navigation";
 
-export const dynamic = "force-dynamic";
-
-export default async function CommandsPage() {
-  const commands = await getAllCommands();
-  return <CommandCenterClient initialCommands={commands} />;
+export default function LegacyCommandsRedirect() {
+  redirect("/client");
 }

@@ -1,18 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { authenticateDeviceRequest } from "@/lib/device/auth";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { verifyDeviceToken } from "@/lib/device/auth";
 
 export async function POST(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-  const deviceIdHeader = request.headers.get("x-device-id");
-
-  const auth = await authenticateDeviceRequest(authHeader, deviceIdHeader);
-  if (auth.error) {
+  const auth = await verifyDeviceToken(request);
+  if ("error" in auth) {
     return NextResponse.json({ error: auth.error }, { status: auth.error.status });
   }
 
-  const device = auth.device!;
-  const supabase = await createClient();
+  const { device } = auth;
+  const supabase = createAdminClient();
+
+  // Android devices may have older builds that queued epoch milliseconds.
+  // Normalize anything numeric to an ISO timestamp so Postgres timestamptz
+  // inserts never fail.
+  const normalizeTimestamp = (value: unknown): string => {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return new Date(value < 1e12 ? value * 1000 : value).toISOString();
+    }
+    if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+      const numeric = Number(value.trim());
+      return new Date(numeric < 1e12 ? numeric * 1000 : numeric).toISOString();
+    }
+    if (typeof value === "string" && value.trim()) {
+      const parsed = new Date(value);
+      if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+    }
+    return new Date().toISOString();
+  };
 
   try {
     const body = await request.json();
@@ -22,7 +37,7 @@ export async function POST(request: NextRequest) {
     let eventsInserted = 0;
     let logsInserted = 0;
 
-    // 1. Ingest lifecycle & error events (idempotently)
+    // 1. Ingest lifecycle & error events (idempotently).
     if (events.length > 0) {
       const recordsToInsert = events.map((ev: {
         idempotency_key?: string;
@@ -32,13 +47,14 @@ export async function POST(request: NextRequest) {
       }) => ({
         org_id: device.org_id,
         device_id: device.id,
-        idempotency_key: ev.idempotency_key || `ev_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+        idempotency_key:
+          ev.idempotency_key ||
+          `ev_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
         kind: ev.kind || "unknown",
         payload: ev.payload || {},
-        occurred_at: ev.occurred_at || new Date().toISOString(),
+        occurred_at: normalizeTimestamp(ev.occurred_at),
       }));
 
-      // Upsert with onConflict ignore
       const { data, error } = await supabase
         .from("device_events")
         .upsert(recordsToInsert, {
@@ -47,12 +63,22 @@ export async function POST(request: NextRequest) {
         })
         .select("id");
 
-      if (!error && data) {
-        eventsInserted = data.length;
+      if (error) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "EVENT_INSERT_FAILED",
+              message: `Device events could not be persisted: ${error.message}`,
+            },
+          },
+          { status: 500 }
+        );
       }
+
+      eventsInserted = data?.length || 0;
     }
 
-    // 2. Ingest playback logs (idempotently)
+    // 2. Ingest playback logs (idempotently).
     if (playbackLogs.length > 0) {
       const recordsToInsert = playbackLogs.map((log: {
         idempotency_key?: string;
@@ -68,8 +94,10 @@ export async function POST(request: NextRequest) {
         media_id: log.media_id,
         campaign_id: log.campaign_id || null,
         playlist_id: log.playlist_id || null,
-        idempotency_key: log.idempotency_key || `play_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-        started_at: log.started_at || new Date().toISOString(),
+        idempotency_key:
+          log.idempotency_key ||
+          `play_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+        started_at: normalizeTimestamp(log.started_at),
         duration_ms: Number(log.duration_ms) || 0,
         completed: log.completed !== false,
       }));
@@ -82,9 +110,19 @@ export async function POST(request: NextRequest) {
         })
         .select("id");
 
-      if (!error && data) {
-        logsInserted = data.length;
+      if (error) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "PLAYBACK_LOG_INSERT_FAILED",
+              message: `Playback logs could not be persisted: ${error.message}`,
+            },
+          },
+          { status: 500 }
+        );
       }
+
+      logsInserted = data?.length || 0;
     }
 
     return NextResponse.json({

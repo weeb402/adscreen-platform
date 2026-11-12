@@ -200,12 +200,45 @@ class DeviceApiClient(
         }
     }
 
+    suspend fun checkForUpdate(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String,
+        currentVersionCode: Int,
+        platform: String = "android"
+    ): Result<UpdateCheckResponse> = withContext(Dispatchers.IO) {
+        try {
+            val reqBody = json.encodeToString(
+                UpdateCheckRequest(
+                    platform = platform,
+                    currentVersionCode = currentVersionCode
+                )
+            ).toRequestBody(jsonMediaType)
+            val request = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/device/update-check")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+                .post(reqBody)
+                .build()
+
+            val response = client.newCall(request).execute()
+            val bodyStr = response.body?.string() ?: ""
+
+            if (response.isSuccessful) {
+                Result.success(json.decodeFromString<UpdateCheckResponse>(bodyStr))
+            } else {
+                Result.failure(Exception("Update check failed (${response.code}): $bodyStr"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchPinPolicy(
         serverUrl: String,
         deviceId: String,
         deviceSecret: String
-    ): Result<PinPolicyResponse> = withContext(Dispatchers.IO) {
-        try {
+    ): Result<PinPolicyResponse> = withContext(Dispatchers.IO) {        try {
             val request = Request.Builder()
                 .url("${serverUrl.trimEnd('/')}/api/v1/device/pin-policy")
                 .header("Authorization", "Bearer $deviceSecret")

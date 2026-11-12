@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.adscreen.player.BuildConfig
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -98,7 +99,17 @@ class KeyStoreManager(context: Context) {
     fun getOrgId(): String? = prefs.getString(KEY_ORG_ID, null)?.let { decrypt(it) }
     fun getDeviceSecret(): String? = prefs.getString(KEY_DEVICE_SECRET, null)?.let { decrypt(it) }
     fun getRecoveryKey(): String? = prefs.getString(KEY_RECOVERY_KEY, null)?.let { decrypt(it) }
-    fun getServerUrl(): String = prefs.getString(KEY_SERVER_URL, "http://10.0.2.2:3000") ?: "http://10.0.2.2:3000"
+    fun getServerUrl(): String {
+        val saved = prefs.getString(KEY_SERVER_URL, null)?.trim()
+        // Migrate the old Supabase default (:54321) to the Next.js backend.
+        val effective =
+            if (saved.isNullOrBlank() || saved.contains(":54321")) {
+                BuildConfig.DEFAULT_SERVER_URL
+            } else {
+                saved
+            }
+        return effective.trimEnd('/')
+    }
 
     fun isEnrolled(): Boolean = !getDeviceId().isNullOrBlank() && !getDeviceSecret().isNullOrBlank()
 

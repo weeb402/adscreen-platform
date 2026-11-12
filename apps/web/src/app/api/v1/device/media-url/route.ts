@@ -1,19 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { authenticateDeviceRequest } from "@/lib/device/auth";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { verifyDeviceToken } from "@/lib/device/auth";
 import { SupabaseStorageProvider } from "@/lib/storage/provider";
 
 export async function POST(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-  const deviceIdHeader = request.headers.get("x-device-id");
-
-  const auth = await authenticateDeviceRequest(authHeader, deviceIdHeader);
-  if (auth.error) {
+  const auth = await verifyDeviceToken(request);
+  if ("error" in auth) {
     return NextResponse.json({ error: auth.error }, { status: auth.error.status });
   }
 
-  const device = auth.device!;
-  const supabase = await createClient();
+  const { device } = auth;
+  const supabase = createAdminClient();
 
   try {
     const body = await request.json();
@@ -28,6 +25,7 @@ export async function POST(request: NextRequest) {
         .select("storage_path, org_id")
         .eq("id", mediaId)
         .eq("org_id", device.org_id)
+        .is("deleted_at", null)
         .maybeSingle();
 
       if (error || !media) {
@@ -46,8 +44,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Ensure path belongs to org
-    if (!targetPath.startsWith(`${device.org_id}/`)) {
+    // Ensure path belongs to the verified device's org.
+    if (!String(targetPath).startsWith(`${device.org_id}/`)) {
       return NextResponse.json(
         { error: { code: "FORBIDDEN", message: "Cross-organization storage access forbidden" } },
         { status: 403 }

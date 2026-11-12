@@ -1,0 +1,31 @@
+{
+  "viewports": {
+    "desktop_1440": "d:\\Add APK\\docs\\screenshots\\desktop_1440.png",
+    "tablet_820": "d:\\Add APK\\docs\\screenshots\\tablet_820.png",
+    "mobile_390": "d:\\Add APK\\docs\\screenshots\\mobile_390.png"
+  },
+  "horizontalScrollChecks": {
+    "desktop_1440": {
+      "passed": true,
+      "scrollWidth": 1440,
+      "innerWidth": 1440
+    },
+    "tablet_820": {
+      "passed": true,
+      "scrollWidth": 820,
+      "innerWidth": 820
+    },
+    "mobile_390": {
+      "passed": true,
+      "scrollWidth": 390,
+      "innerWidth": 390
+    }
+  },
+  "contrastPassed": true,
+  "contrast": {
+    "redOnWhite": "5.44:1",
+    "inkOnWhite": "18.88:1",
+    "whiteOnRed": "5.44:1",
+    "whiteOnBlack": "21.00:1"
+  }
+}

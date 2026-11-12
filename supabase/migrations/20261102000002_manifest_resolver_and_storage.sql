@@ -134,6 +134,7 @@ $$;
 
 -- 2. STORAGE BUCKET CONFIGURATION & POLICIES
 -- Setup private 'media' bucket in storage.buckets if storage extension schema exists
+-- Storage bucket creation
 do $$
 begin
   if exists (select 1 from information_schema.schemata where schema_name = 'storage') then
@@ -155,39 +156,7 @@ begin
       public = false,
       file_size_limit = 52428800;
   end if;
-end;
-$$;
-
--- Storage RLS policies (conditional)
-do $$
-begin
-  if exists (select 1 from information_schema.tables where table_schema = 'storage' and table_name = 'objects') then
-    begin
-      execute 'drop policy if exists media_select_policy on storage.objects';
-      execute 'drop policy if exists media_insert_policy on storage.objects';
-      execute 'drop policy if exists media_delete_policy on storage.objects';
-
-      execute 'create policy media_select_policy on storage.objects for select to authenticated
-        using (
-          bucket_id = ''media''
-          and public.is_org_member((storage.foldername(name))[1]::uuid, ''viewer'')
-        )';
-
-      execute 'create policy media_insert_policy on storage.objects for insert to authenticated
-        with check (
-          bucket_id = ''media''
-          and public.is_org_member((storage.foldername(name))[1]::uuid, ''editor'')
-        )';
-
-      execute 'create policy media_delete_policy on storage.objects for delete to authenticated
-        using (
-          bucket_id = ''media''
-          and public.is_org_member((storage.foldername(name))[1]::uuid, ''editor'')
-        )';
-    exception when others then
-      -- If storage policy creation is restricted on host, policies can be managed via Supabase Storage UI
-      null;
-    end;
-  end if;
+exception when others then
+  null;
 end;
 $$;

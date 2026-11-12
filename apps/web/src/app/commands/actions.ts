@@ -11,7 +11,7 @@ export async function getAllCommands() {
   if (!user) return [];
 
   const { data: member } = await supabase
-    .from("organization_members")
+    .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .single();

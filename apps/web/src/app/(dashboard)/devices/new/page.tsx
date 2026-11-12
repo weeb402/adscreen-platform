@@ -1,9 +1,5 @@
-import { getDeviceGroups } from "@/app/devices/actions";
-import NewDeviceClient from "./NewDeviceClient";
+import { redirect } from "next/navigation";
 
-export const dynamic = "force-dynamic";
-
-export default async function NewDevicePage() {
-  const groups = await getDeviceGroups();
-  return <NewDeviceClient groups={groups} />;
+export default function LegacyNewDeviceRedirect() {
+  redirect("/client");
 }

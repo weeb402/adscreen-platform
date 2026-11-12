@@ -1,16 +1,28 @@
 # Environment & Secrets (NEVER COMMIT)
 .env
 .env.*
+.env.*.local
 !.env.example
 *.local
 local.properties
 google-services.json
 *.jks
 *.keystore
+keystore.properties
+**/keystore.properties
+**/keystore/
 *.p8
 *.p12
 *.key
 *.pem
+
+# Vercel local project metadata
+.vercel/
+**/.vercel/
+
+# Large binaries that must be hosted outside the repository
+**/public/downloads/*.zip
+backup/
 
 # Node / Web
 node_modules/

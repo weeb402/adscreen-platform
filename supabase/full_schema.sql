@@ -969,7 +969,7 @@ begin
 end;
 $$;
 
--- 2. STORAGE BUCKET CONFIGURATION & POLICIES
+-- 2. STORAGE BUCKET CONFIGURATION
 -- Setup private 'media' bucket in storage.buckets if storage extension schema exists
 do $$
 begin
@@ -992,42 +992,52 @@ begin
       public = false,
       file_size_limit = 52428800;
   end if;
+exception when others then
+  -- Storage bucket will be created via Supabase dashboard if direct insert is restricted
+  null;
 end;
 $$;
 
--- Storage RLS policies (conditional)
-do $$
-begin
-  if exists (select 1 from information_schema.tables where table_schema = 'storage' and table_name = 'objects') then
-    begin
-      execute 'drop policy if exists media_select_policy on storage.objects';
-      execute 'drop policy if exists media_insert_policy on storage.objects';
-      execute 'drop policy if exists media_delete_policy on storage.objects';
+-- NOTE: In Supabase Cloud, storage.objects is owned by supabase_storage_admin.
+-- Direct "create policy on storage.objects" from the SQL Editor will trigger ERROR 42501 (must be owner of table objects).
+-- File access is authenticated via server-side signed URLs (generateSignedUploadUrl / getSignedDownloadUrl).
 
-      execute 'drop policy if exists media_select_policy on storage.objects;
-create policy media_select_policy on storage.objects for select to authenticated
-        using (
-          bucket_id = ''media''
-          and public.is_org_member((storage.foldername(name))[1]::uuid, ''viewer'')
-        )';
+-- 3. MARKETING LEADS CAPTURE TABLE (Landing Page)
+create table if not exists public.leads (
+    id uuid primary key default gen_random_uuid(),
+    name text not null,
+    email text not null,
+    phone text null,
+    business_type text not null,
+    message text null,
+    consent boolean not null check (consent = true),
+    source text not null default 'landing_page',
+    created_at timestamptz not null default now(),
+    ip_hash text null
+);
 
-      execute 'drop policy if exists media_insert_policy on storage.objects;
-create policy media_insert_policy on storage.objects for insert to authenticated
-        with check (
-          bucket_id = ''media''
-          and public.is_org_member((storage.foldername(name))[1]::uuid, ''editor'')
-        )';
+create index if not exists idx_leads_created_at on public.leads(created_at desc);
+create index if not exists idx_leads_email on public.leads(email);
+create index if not exists idx_leads_ip_hash on public.leads(ip_hash);
 
-      execute 'drop policy if exists media_delete_policy on storage.objects;
-create policy media_delete_policy on storage.objects for delete to authenticated
-        using (
-          bucket_id = ''media''
-          and public.is_org_member((storage.foldername(name))[1]::uuid, ''editor'')
-        )';
-    exception when others then
-      -- If storage policy creation is restricted on host, policies can be managed via Supabase Storage UI
-      null;
-    end;
-  end if;
-end;
-$$;
+alter table public.leads enable row level security;
+
+-- Anonymous users can ONLY insert leads with positive consent
+drop policy if exists leads_insert_anon on public.leads;
+create policy leads_insert_anon on public.leads
+    for insert
+    to anon, authenticated
+    with check (
+        consent = true
+        and length(trim(name)) > 0
+        and length(trim(email)) > 3
+        and business_type in ('Retail', 'Café or restaurant', 'Clinic', 'Salon', 'Showroom', 'Events', 'Other')
+    );
+
+-- Only service_role can select/read all leads
+drop policy if exists leads_service_role_all on public.leads;
+create policy leads_service_role_all on public.leads
+    for all
+    to service_role
+    using (true)
+    with check (true);

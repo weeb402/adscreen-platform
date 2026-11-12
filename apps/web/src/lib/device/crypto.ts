@@ -65,3 +65,76 @@ export function computeRecoveryCode(recoveryKeyHex: string, counter: number | bi
 export function hashPinPbkdf2(pin: string, salt: Buffer): Buffer {
   return crypto.pbkdf2Sync(pin, salt, 210000, 32, "sha256");
 }
+
+/**
+ * Converts a Postgres bytea value returned by PostgREST/supabase-js into a
+ * Buffer. PostgREST returns bytea as a `\\xDEADBEEF` hex string; some drivers
+ * return a Buffer/Uint8Array directly.
+ */
+export function byteaToBuffer(value: unknown): Buffer | null {
+  if (value === null || value === undefined) return null;
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof Uint8Array) return Buffer.from(value);
+  if (typeof value !== "string") return null;
+
+  if (value.startsWith("\\x")) {
+    return Buffer.from(value.slice(2), "hex");
+  }
+
+  // Plain hex is the most common fallback representation.
+  if (value.length > 0 && value.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(value)) {
+    return Buffer.from(value, "hex");
+  }
+
+  return Buffer.from(value, "base64");
+}
+
+/**
+ * Verifies a PIN against a PBKDF2-HMAC-SHA256 hash using the parameters
+ * persisted in device_pin_policies.kdf_params.
+ */
+export function verifyPinPbkdf2(
+  pin: string,
+  salt: Buffer,
+  expectedHash: Buffer,
+  params?: { iterations?: number; keyLength?: number } | null
+): boolean {
+  const iterations =
+    typeof params?.iterations === "number" && params.iterations > 0
+      ? params.iterations
+      : 210000;
+
+  const rawKeyLength =
+    typeof params?.keyLength === "number" && params.keyLength > 0
+      ? params.keyLength
+      : 256;
+
+  // Supabase stores keyLength in bits (256); accept byte lengths too.
+  const keyBytes = rawKeyLength > 64 ? Math.ceil(rawKeyLength / 8) : rawKeyLength;
+
+  const derived = crypto.pbkdf2Sync(pin, salt, iterations, keyBytes, "sha256");
+
+  if (derived.length !== expectedHash.length) return false;
+  return crypto.timingSafeEqual(derived, expectedHash);
+}
+
+/**
+ * Normalizes an 8-character pairing code. Accepts `XXXX-XXXX` or `XXXXXXXX`
+ * (case-insensitive, whitespace tolerant) and returns both canonical forms.
+ */
+export function normalizePairingCode(
+  input: string
+): { formatted: string; compact: string } | null {
+  if (typeof input !== "string") return null;
+
+  const compact = input
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+
+  if (compact.length !== 8) return null;
+
+  return {
+    compact,
+    formatted: `${compact.slice(0, 4)}-${compact.slice(4)}`,
+  };
+}

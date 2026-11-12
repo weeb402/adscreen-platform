@@ -1,0 +1,13 @@
+{
+  "name": "adscreen-windows-player",
+  "version": "1.0.0",
+  "description": "AdScreen Commercial Standee & Kiosk Player for Windows",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "package": "node scripts/build_package.js"
+  },
+  "devDependencies": {
+    "electron": "^34.5.8"
+  }
+}

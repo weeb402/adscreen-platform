@@ -11,7 +11,7 @@ export async function getAnalyticsSummary(rangeDays = 7) {
   if (!user) return null;
 
   const { data: member } = await supabase
-    .from("organization_members")
+    .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .single();
@@ -119,7 +119,7 @@ export async function exportPlaybackCsv() {
   if (!user) return { error: "Authentication required" };
 
   const { data: member } = await supabase
-    .from("organization_members")
+    .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .single();

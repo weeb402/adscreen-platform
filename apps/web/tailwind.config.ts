@@ -11,32 +11,22 @@ const config: Config = {
       colors: {
         background: "var(--background)",
         foreground: "var(--foreground)",
-        ivory: {
-          50: "#FDFAF6",
-          100: "#FAF7F2", // Default Warm Ivory Background
-          200: "#F3EDE3",
-          300: "#EAE0CF",
-          400: "#DDD0B8",
-          500: "#C9B89B",
+        red: {
+          DEFAULT: "#D60002",
+          50: "#FFF1F2",
+          100: "#FFE4E6",
+          500: "#EF4444",
+          600: "#D60002",
+          700: "#B90002",
         },
-        teal: {
-          50: "#F0FDFB",
-          100: "#CCFBF1",
-          200: "#99F6E4",
-          700: "#0F766E",
-          800: "#115E59",
-          900: "#0D4744",
-          950: "#0B3B39", // Deep Teal Green Primary
+        ink: {
+          DEFAULT: "#111111",
+          light: "#222222",
         },
-        coral: {
-          50: "#FFF5F2",
-          100: "#FFE8E2",
-          200: "#FFD0C5",
-          400: "#FF7B5E",
-          500: "#FF5A36", // Coral Orange CTA Accent
-          600: "#E54824",
-          700: "#C43615",
-        },
+      },
+      fontFamily: {
+        headline: ["var(--font-archivo)", "system-ui", "sans-serif"],
+        sans: ["var(--font-dm-sans)", "system-ui", "sans-serif"],
       },
     },
   },

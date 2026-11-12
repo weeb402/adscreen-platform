@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -10,6 +12,79 @@ android {
     compileSdk = 35
     buildToolsVersion = "36.0.0"
 
+    // Release signing material lives outside Git in apps/android/keystore/.
+    // CI can supply the same values via ADSCREEN_KEYSTORE_* environment
+    // variables or -Padscreen.keystore* Gradle properties.
+    val releaseKeystoreProperties = Properties().apply {
+        val propertiesFile = rootProject.file("keystore/keystore.properties")
+        if (propertiesFile.exists()) {
+            propertiesFile.inputStream().use { load(it) }
+        }
+    }
+    fun signingValue(
+        propertyName: String,
+        envName: String,
+        gradleName: String
+    ): String? {
+        return releaseKeystoreProperties.getProperty(propertyName)?.takeIf { it.isNotBlank() }
+            ?: System.getenv(envName)?.takeIf { it.isNotBlank() }
+            ?: (project.findProperty(gradleName) as String?)?.takeIf { it.isNotBlank() }
+    }
+
+    val releaseStoreFile = signingValue(
+        "storeFile",
+        "ADSCREEN_KEYSTORE_FILE",
+        "adscreen.keystoreFile"
+    )
+    val releaseStorePassword = signingValue(
+        "storePassword",
+        "ADSCREEN_KEYSTORE_PASSWORD",
+        "adscreen.keystorePassword"
+    )
+    val releaseKeyAlias = signingValue(
+        "keyAlias",
+        "ADSCREEN_KEY_ALIAS",
+        "adscreen.keyAlias"
+    )
+    val releaseKeyPassword = signingValue(
+        "keyPassword",
+        "ADSCREEN_KEY_PASSWORD",
+        "adscreen.keyPassword"
+    )
+    val releaseKeystore = releaseStoreFile?.let { rootProject.file(it) }
+    val releaseSigningReady =
+        releaseStoreFile != null &&
+            releaseStorePassword != null &&
+            releaseKeyAlias != null &&
+            releaseKeyPassword != null &&
+            releaseKeystore?.exists() == true
+    val releaseTaskRequested = gradle.startParameter.taskNames.any { requestedTask ->
+        val taskName = requestedTask.substringAfterLast(':').lowercase()
+        taskName.contains("release") ||
+            taskName == "build" ||
+            taskName == "assemble" ||
+            taskName == "bundle"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (releaseSigningReady && releaseKeystore != null) {
+                storeFile = releaseKeystore
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    if (releaseTaskRequested && !releaseSigningReady) {
+        throw GradleException(
+            "Release signing is not configured. Add apps/android/keystore/keystore.properties " +
+                "or set ADSCREEN_KEYSTORE_FILE, ADSCREEN_KEYSTORE_PASSWORD, " +
+                "ADSCREEN_KEY_ALIAS, and ADSCREEN_KEY_PASSWORD."
+        )
+    }
+
     defaultConfig {
         applicationId = "com.adscreen.player"
         minSdk = 26
@@ -20,7 +95,11 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "APP_NAME", "\"AdScreen Platform\"")
-        buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://10.0.2.2:54321\"")
+        val overridePin =
+            (project.findProperty("adscreen.overridePin") as String?)
+                ?: System.getenv("ADSCREEN_OVERRIDE_PIN")
+                ?: "2580"
+        buildConfigField("String", "SERVER_OVERRIDE_PIN", "\"$overridePin\"")
     }
 
     buildTypes {
@@ -30,10 +109,47 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.getByName("release")
+            // Override with -Padscreen.serverUrl=https://your-domain or the
+            // ADSCREEN_SERVER_URL environment variable at build time. Release
+            // builds must never point at a developer machine.
+            val configuredReleaseUrl =
+                (project.findProperty("adscreen.serverUrl") as String?)
+                    ?: System.getenv("ADSCREEN_SERVER_URL")
+            if (configuredReleaseUrl.isNullOrBlank() && releaseTaskRequested) {
+                throw GradleException(
+                    "Release builds require ADSCREEN_SERVER_URL or -Padscreen.serverUrl=https://your-domain"
+                )
+            }
+            val releaseServerUrl =
+                (configuredReleaseUrl ?: "https://app.adscreen.app")
+                    .trim()
+                    .trimEnd('/')
+            val forbiddenHosts = listOf(
+                "localhost",
+                "127.0.0.1",
+                "0.0.0.0",
+                "10.0.2.2",
+                "[::1]"
+            )
+            if (forbiddenHosts.any { releaseServerUrl.contains(it, ignoreCase = true) }) {
+                throw GradleException(
+                    "ADSCREEN_SERVER_URL must not point to a localhost/emulator host in release builds: $releaseServerUrl"
+                )
+            }
+            if (!releaseServerUrl.startsWith("https://")) {
+                throw GradleException(
+                    "ADSCREEN_SERVER_URL must use https:// in release builds: $releaseServerUrl"
+                )
+            }
+            buildConfigField("String", "DEFAULT_SERVER_URL", "\"$releaseServerUrl\"")
         }
         debug {
             applicationIdSuffix = ".debug"
             isDebuggable = true
+            // Android emulator maps the host machine to 10.0.2.2. The Next.js
+            // backend runs on port 3000 (Supabase is no longer the base URL).
+            buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://10.0.2.2:3000\"")
         }
     }
 
@@ -64,6 +180,7 @@ dependencies {
 
     // Media3 ExoPlayer
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.datasource)
     implementation(libs.media3.ui)
 
     // Coil Image Loader

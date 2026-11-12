@@ -22,15 +22,15 @@ export default function ForgotPasswordPage() {
     if (result?.error) {
       setError(result.error);
     } else if (result?.success) {
-      setSuccess(result.success);
+      setSuccess("Instructions have been sent to your email. Please check your inbox and spam folder.");
     }
     setLoading(false);
   }
 
   return (
     <div>
-      <h2 className="text-lg font-semibold text-slate-900 mb-1">Reset your password</h2>
-      <p className="text-xs text-slate-500 mb-6">
+      <h2 className="text-lg font-black text-neutral-900 mb-1">Reset your password</h2>
+      <p className="text-xs text-neutral-500 mb-6">
         Enter the email associated with your account to receive recovery instructions.
       </p>
 
@@ -42,15 +42,15 @@ export default function ForgotPasswordPage() {
       )}
 
       {success && (
-        <div className="mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-start gap-2.5 text-xs text-emerald-700">
-          <CheckCircle className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+        <div className="mb-4 p-3 rounded-lg bg-green-50 border border-green-200 flex items-start gap-2.5 text-xs text-green-700">
+          <CheckCircle className="w-4 h-4 text-green-500 shrink-0 mt-0.5" />
           <span>{success}</span>
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1.5" htmlFor="email">
+          <label className="block text-xs font-bold text-neutral-900 mb-1.5" htmlFor="email">
             Email address
           </label>
           <input
@@ -59,24 +59,24 @@ export default function ForgotPasswordPage() {
             type="email"
             required
             autoComplete="email"
-            placeholder="admin@example.com"
-            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all"
+            placeholder="Enter your email address"
+            className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D60002] focus:border-transparent transition-all"
           />
         </div>
 
         <button
           type="submit"
           disabled={loading}
-          className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-900 transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+          className="w-full py-3 px-4 bg-[#D60002] hover:bg-red-700 text-white text-xs font-bold rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#D60002] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
         >
           {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
           <span>{loading ? "Sending link..." : "Send password reset link"}</span>
         </button>
       </form>
 
-      <div className="mt-6 pt-5 border-t border-slate-100 text-center text-xs text-slate-500">
+      <div className="mt-6 pt-5 border-t border-neutral-100 text-center text-xs text-neutral-500">
         Remembered your password?{" "}
-        <Link href="/login" className="font-semibold text-slate-900 hover:underline">
+        <Link href="/login" className="font-bold text-[#D60002] hover:underline">
           Return to sign in
         </Link>
       </div>

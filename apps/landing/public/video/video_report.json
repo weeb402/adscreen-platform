@@ -1,0 +1,12 @@
+[
+  {
+    "id": "v3_dashboard",
+    "name": "Dashboard to Screen Sync",
+    "resolution": "1920x1080",
+    "duration": "10.0s",
+    "codec": "h264",
+    "sizeMb": "0.59 MB",
+    "budgetMb": "2 MB",
+    "passedBudget": true
+  }
+]

@@ -6,7 +6,14 @@ import {
   deriveDeviceRecoveryKey,
   computeRecoveryCode,
   hashPinPbkdf2,
+  verifyPinPbkdf2,
+  byteaToBuffer,
+  normalizePairingCode,
 } from "../src/lib/device/crypto.ts";
+import {
+  parseDeviceAuthHeaders,
+  evaluateDeviceCredential,
+} from "../src/lib/device/auth-core.ts";
 
 console.log("--- Starting Device API & Cryptography Unit Test Suite ---");
 
@@ -108,4 +115,147 @@ console.log("--- Starting Device API & Cryptography Unit Test Suite ---");
   console.log("  ✓ ETag 304 match logic verified");
 }
 
-console.log("--- All 6 Device API & Crypto Tests Passed Cleanly ---");
+// Test 7: PBKDF2 PIN Verification
+{
+  console.log("Test 7: PBKDF2 PIN Verification (real emergency-unlock path)");
+  const pin = "8492";
+  const salt = crypto.randomBytes(16);
+  const hash = hashPinPbkdf2(pin, salt);
+
+  assert.equal(
+    verifyPinPbkdf2(pin, salt, hash, { iterations: 210000, keyLength: 256 }),
+    true,
+    "Correct PIN with bits-based keyLength verifies"
+  );
+  assert.equal(
+    verifyPinPbkdf2(pin, salt, hash, { iterations: 210000, keyLength: 32 }),
+    true,
+    "Correct PIN with bytes-based keyLength verifies"
+  );
+  assert.equal(
+    verifyPinPbkdf2("0000", salt, hash, { iterations: 210000, keyLength: 256 }),
+    false,
+    "Wrong PIN is rejected"
+  );
+  assert.equal(
+    verifyPinPbkdf2(pin, salt, Buffer.alloc(31), { iterations: 210000, keyLength: 256 }),
+    false,
+    "Hash-length mismatch is rejected"
+  );
+
+  // PostgREST returns bytea as a "\x..." hex string.
+  const restored = byteaToBuffer(`\\x${hash.toString("hex")}`);
+  assert.ok(restored instanceof Buffer);
+  assert.equal(
+    verifyPinPbkdf2(pin, salt, restored, { iterations: 210000, keyLength: 256 }),
+    true,
+    "bytea round-trip verification works"
+  );
+  console.log("  ✓ PBKDF2 verification (valid/invalid/mismatched) verified");
+}
+
+// Test 8: Pairing Code Normalization
+{
+  console.log("Test 8: 8-Character Pairing Code Normalization");
+  assert.deepEqual(normalizePairingCode("abcd-efgh"), {
+    compact: "ABCDEFGH",
+    formatted: "ABCD-EFGH",
+  });
+  assert.deepEqual(normalizePairingCode("  abcd efgh  "), {
+    compact: "ABCDEFGH",
+    formatted: "ABCD-EFGH",
+  });
+  assert.deepEqual(normalizePairingCode("ABCD-EFGH"), {
+    compact: "ABCDEFGH",
+    formatted: "ABCD-EFGH",
+  });
+  assert.equal(normalizePairingCode("ABCD-EFG"), null, "7 chars rejected");
+  assert.equal(normalizePairingCode("ABCD-EFGHI"), null, "9 chars rejected");
+  assert.equal(normalizePairingCode(""), null);
+  assert.equal(normalizePairingCode(null), null);
+  console.log("  ✓ Dashed/compact 8-character pairing codes verified");
+}
+
+// Test 9: Device Token Header Parsing
+{
+  console.log("Test 9: Device Token Header Parsing");
+
+  assert.deepEqual(parseDeviceAuthHeaders("Bearer supersecret", "device-1"), {
+    deviceId: "device-1",
+    deviceSecret: "supersecret",
+  });
+  assert.deepEqual(
+    parseDeviceAuthHeaders("Bearer device-2:anothersecret", null),
+    { deviceId: "device-2", deviceSecret: "anothersecret" },
+    "Combined deviceId:secret token is supported"
+  );
+
+  const missingAuth = parseDeviceAuthHeaders(null, "device-1");
+  assert.equal(missingAuth.error.code, "UNAUTHORIZED");
+  assert.match(missingAuth.error.message, /Bearer/);
+
+  const missingDevice = parseDeviceAuthHeaders("Bearer onlysecret", null);
+  assert.equal(missingDevice.error.code, "UNAUTHORIZED");
+  assert.match(missingDevice.error.message, /X-Device-Id|combined/);
+
+  const missingSecret = parseDeviceAuthHeaders("Bearer ", "device-1");
+  assert.equal(missingSecret.error.code, "UNAUTHORIZED");
+  assert.match(missingSecret.error.message, /secret/);
+
+  console.log("  ✓ Bearer/X-Device-Id and combined token parsing verified");
+}
+
+// Test 10: Device Credential Evaluation
+{
+  console.log("Test 10: Device Credential Evaluation");
+  const secret = "device-secret";
+  const secretHash = hashSha256(secret);
+
+  assert.deepEqual(
+    evaluateDeviceCredential({
+      device: { status: "active" },
+      credential: { secret_hash: secretHash },
+      deviceSecret: secret,
+    }),
+    { ok: true }
+  );
+
+  const wrongSecret = evaluateDeviceCredential({
+    device: { status: "active" },
+    credential: { secret_hash: secretHash },
+    deviceSecret: "wrong-secret",
+  });
+  assert.equal(wrongSecret.ok, false);
+  assert.equal(wrongSecret.code, "INVALID_CREDENTIALS");
+  assert.equal(wrongSecret.status, 401);
+
+  const revoked = evaluateDeviceCredential({
+    device: { status: "active" },
+    credential: { secret_hash: secretHash, revoked_at: new Date().toISOString() },
+    deviceSecret: secret,
+  });
+  assert.equal(revoked.ok, false);
+  assert.equal(revoked.code, "DEVICE_REVOKED");
+  assert.equal(revoked.status, 401);
+
+  const inactive = evaluateDeviceCredential({
+    device: { status: "pending" },
+    credential: { secret_hash: secretHash },
+    deviceSecret: secret,
+  });
+  assert.equal(inactive.ok, false);
+  assert.equal(inactive.code, "DEVICE_INACTIVE");
+  assert.equal(inactive.status, 403);
+
+  const notEnrolled = evaluateDeviceCredential({
+    device: { status: "active" },
+    credential: null,
+    deviceSecret: secret,
+  });
+  assert.equal(notEnrolled.ok, false);
+  assert.equal(notEnrolled.code, "UNAUTHORIZED");
+
+  console.log("  ✓ Valid/revoked/inactive/wrong-secret credential paths verified");
+}
+
+console.log("--- All 10 Device API & Crypto Tests Passed Cleanly ---");

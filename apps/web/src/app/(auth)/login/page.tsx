@@ -3,155 +3,188 @@
 import { useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { login, resendConfirmation } from "@/app/auth/actions";
-import { Loader2, AlertCircle, Info, RefreshCw, CheckCircle2 } from "lucide-react";
+import { login } from "@/app/auth/actions";
+import {
+  Loader2,
+  AlertCircle,
+  Shield,
+  User,
+  Lock,
+  Mail,
+  Eye,
+  EyeOff,
+} from "lucide-react";
 
 function LoginForm() {
   const searchParams = useSearchParams();
-  const confirmedParam = searchParams.get("confirmed");
+  const initialPortal = (searchParams.get("portal") as "admin" | "client") || "admin";
+  const initialError = searchParams.get("error");
 
-  const [error, setError] = useState<string | null>(null);
+  const [portal, setPortal] = useState<"admin" | "client">(initialPortal);
+  const [email, setEmail] = useState<string>("");
+  const [password, setPassword] = useState<string>("");
+  const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(initialError || null);
   const [loading, setLoading] = useState(false);
-  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
-  const [resending, setResending] = useState(false);
-  const [resendMsg, setResendMsg] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
-    setResendMsg(null);
     setLoading(true);
 
     const formData = new FormData(e.currentTarget);
+    formData.set("portal", portal);
+    formData.set("email", email.trim());
+    formData.set("password", password);
+
     const result = await login(formData);
 
     if (result?.error) {
       setError(result.error);
-      if (result.unconfirmed && result.email) {
-        setUnconfirmedEmail(result.email);
-      }
       setLoading(false);
     }
   }
 
-  async function handleResend() {
-    if (!unconfirmedEmail) return;
-    setResending(true);
-    setResendMsg(null);
-    const res = await resendConfirmation(unconfirmedEmail);
-    if (res?.error) {
-      setResendMsg(`Error: ${res.error}`);
-    } else {
-      setResendMsg("A new verification link has been sent to your email!");
-    }
-    setResending(false);
-  }
-
   return (
     <div>
-      <div className="mb-6">
-        <span className="inline-block px-2.5 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-900 text-[11px] font-semibold mb-2">
-          AdScreen Console
-        </span>
-        <h2 className="text-xl font-bold text-teal-950 tracking-tight">Sign in to console</h2>
-        <p className="text-xs text-stone-500 mt-1">
-          Enter your credentials to access your advertising network and screens.
+      {/* 1. Dual Portal Selector Tabs */}
+      <div className="grid grid-cols-2 gap-1.5 p-1 bg-neutral-100 rounded-2xl mb-6 border border-neutral-200">
+        <button
+          type="button"
+          onClick={() => {
+            setPortal("admin");
+            setError(null);
+          }}
+          className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
+            portal === "admin"
+              ? "bg-white text-neutral-900 shadow-sm border border-neutral-200/80"
+              : "text-neutral-500 hover:text-neutral-800"
+          }`}
+        >
+          <Shield className={`w-3.5 h-3.5 ${portal === "admin" ? "text-[#D60002]" : "text-neutral-400"}`} />
+          <span>Admin Portal</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setPortal("client");
+            setError(null);
+          }}
+          className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
+            portal === "client"
+              ? "bg-white text-neutral-900 shadow-sm border border-neutral-200/80"
+              : "text-neutral-500 hover:text-neutral-800"
+          }`}
+        >
+          <User className={`w-3.5 h-3.5 ${portal === "client" ? "text-[#D60002]" : "text-neutral-400"}`} />
+          <span>Client Portal</span>
+        </button>
+      </div>
+
+      <div className="mb-5">
+        <h2 className="text-xl font-black text-neutral-900 tracking-tight">
+          {portal === "admin" ? "Super Admin Console" : "Client Standee Portal"}
+        </h2>
+        <p className="text-xs text-neutral-500 mt-1">
+          {portal === "admin"
+            ? "Platform management console: client accounts, fleet monitoring & remote controls."
+            : "Commercial client console: pair standee screens, upload ads & manage loops."}
         </p>
       </div>
 
-      {confirmedParam === "pending" && (
-        <div className="mb-4 p-3 rounded-lg bg-teal-50 border border-teal-200 flex items-start gap-2.5 text-xs text-teal-900">
-          <Info className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-          <span>
-            Please click the verification link in your email, then sign in below. Your dashboard will launch automatically.
-          </span>
-        </div>
-      )}
-
       {error && (
-        <div className="mb-4 p-3 rounded-lg bg-coral-50 border border-coral-200 flex flex-col gap-2 text-xs text-coral-800">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-coral-600 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-          {unconfirmedEmail && (
-            <div className="pt-2 border-t border-coral-200/80 flex items-center justify-between">
-              <span className="text-[11px] text-coral-700">Didn&apos;t receive the link?</span>
-              <button
-                type="button"
-                onClick={handleResend}
-                disabled={resending}
-                className="inline-flex items-center gap-1 font-semibold text-coral-800 underline hover:text-coral-950 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3 h-3 ${resending ? "animate-spin" : ""}`} />
-                <span>{resending ? "Sending..." : "Resend Verification Link"}</span>
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {resendMsg && (
-        <div className="mb-4 p-2.5 rounded-lg bg-teal-50 border border-teal-200 text-xs text-teal-900 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" />
-          <span>{resendMsg}</span>
+        <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-800">
+          <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+          <span className="leading-relaxed">{error}</span>
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
+        <input type="hidden" name="portal" value={portal} />
+
         <div>
-          <label className="block text-xs font-semibold text-teal-950 mb-1.5" htmlFor="email">
-            Email address
+          <label className="block text-xs font-bold text-neutral-900 mb-1.5" htmlFor="email">
+            {portal === "admin" ? "Admin Email Address" : "Client Email Address"}
           </label>
-          <input
-            id="email"
-            name="email"
-            type="email"
-            required
-            autoComplete="email"
-            placeholder="owner@example.com"
-            className="w-full px-3 py-2 text-sm bg-white border border-ivory-300 rounded-lg text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-teal-900 focus:border-transparent transition-all shadow-sm"
-          />
+          <div className="relative">
+            <Mail className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              id="email"
+              name="email"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="Enter your email address"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#D60002] focus:border-transparent transition-all font-mono"
+            />
+          </div>
         </div>
 
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label className="block text-xs font-semibold text-teal-950" htmlFor="password">
+            <label className="block text-xs font-bold text-neutral-900" htmlFor="password">
               Password
             </label>
             <Link
               href="/forgot-password"
-              className="text-xs text-stone-500 hover:text-teal-900 transition-colors"
+              className="text-xs text-neutral-500 hover:text-[#D60002] transition-colors"
             >
               Forgot password?
             </Link>
           </div>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            required
-            autoComplete="current-password"
-            placeholder="••••••••"
-            className="w-full px-3 py-2 text-sm bg-white border border-ivory-300 rounded-lg text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-teal-900 focus:border-transparent transition-all shadow-sm"
-          />
+          <div className="relative">
+            <Lock className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="password"
+              name="password"
+              type={showPassword ? "text" : "password"}
+              required
+              autoComplete="current-password"
+              placeholder="••••••••••••"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full pl-10 pr-10 py-2.5 text-sm bg-white border border-neutral-300 rounded-xl text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#D60002] focus:border-transparent transition-all"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 transition p-1 focus:outline-none cursor-pointer"
+              title={showPassword ? "Hide password" : "Show password"}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              tabIndex={-1}
+            >
+              {showPassword ? (
+                <EyeOff className="w-4 h-4" />
+              ) : (
+                <Eye className="w-4 h-4" />
+              )}
+            </button>
+          </div>
         </div>
 
         <button
           type="submit"
           disabled={loading}
-          className="w-full py-2.5 px-4 bg-coral-500 hover:bg-coral-600 text-white text-xs font-semibold rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-coral-500 transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+          className="w-full py-3 px-4 bg-[#D60002] hover:bg-red-700 text-white text-xs font-bold rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#D60002] transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
         >
           {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-          <span>{loading ? "Signing in..." : "Sign in to Dashboard"}</span>
+          <span>
+            {loading
+              ? "Authenticating..."
+              : portal === "admin"
+              ? "Sign in to Admin Console"
+              : "Sign in to Client Portal"}
+          </span>
         </button>
       </form>
 
-      <div className="mt-6 pt-5 border-t border-ivory-200 text-center text-xs text-stone-500">
-        Don&apos;t have an account yet?{" "}
-        <Link href="/signup" className="font-semibold text-teal-900 hover:underline">
-          Create organization account
-        </Link>
+      {/* Admin Provisioning Notice */}
+      <div className="mt-6 pt-5 border-t border-neutral-100 text-center text-xs text-neutral-500 leading-relaxed">
+        <span className="font-semibold text-neutral-700">Client Access Notice: </span>
+        Client accounts and standee quotas are provisioned exclusively by Platform Administrators. Contact your Admin to receive onboarding credentials.
       </div>
     </div>
   );
@@ -159,7 +192,7 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="text-center py-6 text-xs text-stone-400">Loading form...</div>}>
+    <Suspense fallback={<div className="text-center py-6 text-xs text-neutral-400">Loading portal...</div>}>
       <LoginForm />
     </Suspense>
   );

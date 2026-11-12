@@ -8,6 +8,7 @@ import com.adscreen.player.data.model.EventEntry
 import com.adscreen.player.data.model.PlaybackLogEntry
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.Instant
 import java.util.UUID
 
 class LocalDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
@@ -65,7 +66,7 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME,
             put("idempotency_key", key)
             put("kind", kind)
             put("payload", json.encodeToString(payload))
-            put("occurred_at", System.currentTimeMillis().toString())
+            put("occurred_at", Instant.now().toString())
         }
         writableDatabase.insertWithOnConflict(
             "events_queue",
