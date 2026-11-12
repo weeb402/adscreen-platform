@@ -5,7 +5,6 @@ import Link from "next/link";
 import { signOut } from "@/app/auth/actions";
 import {
   generatePairingCodeAction,
-  uploadMediaAction,
   deleteClientMediaAction,
   updateMediaDurationAction,
   controlClientPlaybackAction,
@@ -34,6 +33,128 @@ import {
   CreditCard,
 } from "lucide-react";
 import { ClientOrganization, StandeeDevice, MediaItem } from "@/lib/types/saas";
+
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const ALLOWED_UPLOAD_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "video/mp4",
+]);
+const EXTENSION_MIME_TYPES: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  mp4: "video/mp4",
+};
+
+function resolveUploadMime(file: File): string {
+  const declared = file.type.trim().toLowerCase();
+  if (declared) return declared;
+  const extension = file.name.split(".").pop()?.toLowerCase() || "";
+  return EXTENSION_MIME_TYPES[extension] || "";
+}
+
+function validateUploadFile(file: File): string {
+  const mime = resolveUploadMime(file);
+  if (!ALLOWED_UPLOAD_MIME_TYPES.has(mime)) {
+    throw new Error(
+      `${file.name}: unsupported file type. Allowed formats: JPG, PNG, WebP, MP4.`
+    );
+  }
+  if (file.size <= 0) {
+    throw new Error(`${file.name}: the file is empty.`);
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error(
+      `${file.name}: file is too large. Maximum allowed size is ${Math.round(
+        MAX_UPLOAD_BYTES / (1024 * 1024)
+      )} MB.`
+    );
+  }
+  return mime;
+}
+
+async function readJsonResponse<T>(response: Response): Promise<T> {
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail =
+      (data as { error?: string; message?: string }).error ||
+      (data as { message?: string }).message ||
+      `Request failed with status ${response.status}.`;
+    throw new Error(detail);
+  }
+  return data as T;
+}
+
+function uploadToSignedUrl(
+  file: File,
+  uploadUrl: string,
+  contentType: string,
+  onProgress: (ratio: number) => void
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", uploadUrl, true);
+    xhr.setRequestHeader("Content-Type", contentType);
+    xhr.setRequestHeader("x-upsert", "false");
+    xhr.timeout = 15 * 60 * 1000;
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(1, event.loaded / event.total));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(1);
+        resolve();
+        return;
+      }
+
+      let detail = xhr.responseText?.slice(0, 500) || xhr.statusText;
+      try {
+        const parsed = JSON.parse(xhr.responseText);
+        detail = parsed.message || parsed.error || detail;
+      } catch {
+        // Keep the raw response text.
+      }
+      reject(new Error(`Storage upload failed (${xhr.status}): ${detail}`));
+    };
+
+    xhr.onerror = () =>
+      reject(new Error("Network error while uploading to Supabase Storage."));
+    xhr.ontimeout = () =>
+      reject(new Error("Storage upload timed out. Please check your connection and retry."));
+    xhr.onabort = () => reject(new Error("Storage upload was cancelled."));
+
+    xhr.send(file);
+  });
+}
+
+async function readImageDimensions(
+  file: File,
+  mimeType: string
+): Promise<{ width?: number; height?: number }> {
+  if (!mimeType.startsWith("image/")) return {};
+
+  return new Promise((resolve) => {
+    const image = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve({ width: image.naturalWidth, height: image.naturalHeight });
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve({});
+    };
+    image.src = objectUrl;
+  });
+}
+
 
 interface ClientPortalProps {
   clientOrg: ClientOrganization;
@@ -67,6 +188,7 @@ export function ClientPortalDashboard({
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Playback Action State
   const [actionLoading, setActionLoading] = useState(false);
@@ -173,7 +295,7 @@ export function ClientPortalDashboard({
     }
   };
 
-  // 2. High-Resolution Media Upload (Original Quality, Magic Bytes Checked)
+  // 2. Direct-to-Supabase media upload (bypasses Vercel's 4.5 MB body limit)
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
@@ -184,90 +306,139 @@ export function ClientPortalDashboard({
       return;
     }
 
+    setUploadError(null);
     setUploading(true);
-    setUploadProgress(10);
-    setUploadNotice("Inspecting magic bytes & uploading original file to secure cloud storage...");
+    setUploadProgress(1);
+    setUploadNotice("Validating files...");
 
     let successCount = 0;
     let projectedBytes = storageUsedBytes;
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-
-      if (projectedBytes + file.size > maxStorageBytes) {
-        showToast(
-          `Storage limit would be exceeded by ${file.name}. Delete media or upgrade your plan.`
-        );
-        continue;
+    try {
+      for (const file of files) {
+        validateUploadFile(file);
       }
 
-      // Read image dimensions if applicable
-      let width: number | undefined;
-      let height: number | undefined;
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const mimeType = resolveUploadMime(file);
+        const isVideo = mimeType.startsWith("video/");
 
-      if (file.type.startsWith("image/")) {
-        try {
-          const img = new Image();
-          const objectUrl = URL.createObjectURL(file);
-          await new Promise<void>((resolve) => {
-            img.onload = () => {
-              width = img.naturalWidth;
-              height = img.naturalHeight;
-              URL.revokeObjectURL(objectUrl);
-              resolve();
-            };
-            img.onerror = () => {
-              URL.revokeObjectURL(objectUrl);
-              resolve();
-            };
-            img.src = objectUrl;
-          });
-        } catch {
-          // Continue without dimensions
+        if (projectedBytes + file.size > maxStorageBytes) {
+          throw new Error(
+            `${file.name}: storage limit would be exceeded. Delete media or upgrade your plan.`
+          );
         }
-      }
 
-      const formData = new FormData();
-      formData.set("file", file);
-      if (width) formData.set("width", width.toString());
-      if (height) formData.set("height", height.toString());
-      formData.set("durationSec", "10");
+        const dimensions = await readImageDimensions(file, mimeType);
 
-      setUploadProgress(Math.round(((i + 1) / files.length) * 85));
+        setUploadNotice(
+          `Requesting secure upload URL for ${file.name} (${i + 1}/${files.length})...`
+        );
 
-      const res = await uploadMediaAction(formData);
-      if (res?.error) {
-        showToast(`Error on ${file.name}: ${res.error}`);
-      } else if (res?.media) {
+        const signed = await readJsonResponse<{
+          uploadUrl: string;
+          storagePath: string;
+        }>(
+          await fetch("/api/client/media/upload-url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              filename: file.name,
+              contentType: mimeType,
+              size: file.size,
+            }),
+          })
+        );
+
+        if (!signed.uploadUrl || !signed.storagePath) {
+          throw new Error(`${file.name}: upload URL was not returned by the server.`);
+        }
+
+        setUploadNotice(
+          `Uploading ${file.name} directly to secure cloud storage (${i + 1}/${files.length})...`
+        );
+
+        await uploadToSignedUrl(file, signed.uploadUrl, mimeType, (ratio) => {
+          const completed = i + ratio;
+          setUploadProgress(Math.max(1, Math.min(90, Math.round((completed / files.length) * 90))));
+        });
+
+        setUploadNotice(`Registering ${file.name} (${i + 1}/${files.length})...`);
+        setUploadProgress(
+          Math.max(1, Math.min(99, Math.round(((i + 1) / files.length) * 100)))
+        );
+
+        const uploaded = await readJsonResponse<{
+          media: {
+            id: string;
+            title: string;
+            type: "image" | "video";
+            storage_path: string;
+            size_bytes: number;
+            width?: number | null;
+            height?: number | null;
+            duration_sec: number;
+          };
+        }>(
+          await fetch("/api/client/media/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              storagePath: signed.storagePath,
+              mimeType,
+              sizeBytes: file.size,
+              title: file.name.replace(/\.[^/.]+$/, ""),
+              width: dimensions.width,
+              height: dimensions.height,
+              durationSec: isVideo ? 15 : 10,
+            }),
+          })
+        );
+
+        if (!uploaded.media) {
+          throw new Error(`${file.name}: the uploaded media could not be registered.`);
+        }
+
         successCount++;
-        projectedBytes += Number(res.media.size_bytes || file.size);
+        projectedBytes += Number(uploaded.media.size_bytes || file.size);
         const newItem: MediaItem = {
-          id: res.media.id,
+          id: uploaded.media.id,
           org_id: clientOrg.id,
-          title: res.media.title,
-          type: res.media.type,
-          storage_path: res.media.storage_path,
-          url: `/api/v1/device/media-url?id=${res.media.id}`,
-          width: res.media.width ?? undefined,
-          height: res.media.height ?? undefined,
-          size_bytes: res.media.size_bytes,
-          duration_sec: res.media.duration_sec,
+          title: uploaded.media.title,
+          type: uploaded.media.type,
+          storage_path: uploaded.media.storage_path,
+          url: `/api/v1/device/media-url?id=${uploaded.media.id}`,
+          width: uploaded.media.width ?? undefined,
+          height: uploaded.media.height ?? undefined,
+          size_bytes: uploaded.media.size_bytes,
+          duration_sec: uploaded.media.duration_sec,
           display_order: media.length + successCount,
           created_at: new Date().toISOString(),
         };
         setMedia((prev) => [...prev, newItem]);
       }
-    }
 
-    setUploadProgress(100);
-    setTimeout(() => {
+      setUploadProgress(100);
+      setUploadNotice("Upload complete.");
+      setTimeout(() => {
+        setUploading(false);
+        setUploadNotice(null);
+        setUploadProgress(0);
+      }, 600);
+
+      if (successCount > 0) {
+        showToast(`Added ${successCount} high-resolution ad(s) to playlist.`);
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Upload failed. Please try again.";
       setUploading(false);
       setUploadNotice(null);
-      setUploadProgress(0);
-    }, 600);
-
-    if (successCount > 0) {
-      showToast(`Added ${successCount} high-resolution ad(s) to playlist.`);
+      setUploadError(message);
+      showToast(message);
+    } finally {
+      e.target.value = "";
     }
   };
 
@@ -559,7 +730,8 @@ export function ClientPortalDashboard({
                 </span>
               </div>
               <p className="text-xs text-neutral-400 mt-1">
-                Drag-and-drop original quality JPG, PNG, WebP (up to 25 MB) and MP4 video. No blur, no compression.
+                Drag-and-drop original quality JPG, PNG, WebP and MP4 video (up to 50 MB each).
+                Files upload directly to secure cloud storage with no compression.
               </p>
             </div>
 
@@ -585,19 +757,49 @@ export function ClientPortalDashboard({
             </div>
           </div>
 
-          {/* Upload Progress Bar */}
-          {uploading && (
-            <div className="mb-6 p-4 rounded-2xl bg-neutral-950 border border-neutral-800 space-y-2">
-              <div className="flex justify-between text-xs text-neutral-400">
-                <span>{uploadNotice}</span>
-                <span className="font-mono font-bold text-white">{uploadProgress}%</span>
+          {/* Upload Progress / Error Panel */}
+          {(uploading || uploadError) && (
+            <div
+              className={`mb-6 p-4 rounded-2xl bg-neutral-950 border space-y-2 ${
+                uploadError ? "border-red-800/80" : "border-neutral-800"
+              }`}
+            >
+              <div className="flex justify-between gap-4 text-xs text-neutral-400">
+                <span className={uploadError ? "text-red-300" : ""}>
+                  {uploadError ? "Upload failed" : uploadNotice}
+                </span>
+                <span
+                  className={`font-mono font-bold shrink-0 ${
+                    uploadError ? "text-red-400" : "text-white"
+                  }`}
+                >
+                  {uploadProgress}%
+                </span>
               </div>
               <div className="w-full h-1.5 bg-neutral-800 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-red-600 transition-all duration-300 rounded-full"
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    uploadError ? "bg-red-500" : "bg-red-600"
+                  }`}
                   style={{ width: `${uploadProgress}%` }}
                 />
               </div>
+              {uploadError && (
+                <div className="flex items-start justify-between gap-3 pt-1">
+                  <p className="text-xs text-red-300 break-words">{uploadError}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUploadError(null);
+                      setUploadNotice(null);
+                      setUploadProgress(0);
+                    }}
+                    className="text-[11px] font-bold text-red-300 hover:text-white underline underline-offset-2 shrink-0 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

@@ -1,0 +1,141 @@
+import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+export const MEDIA_BUCKET = "media";
+export const CLIENT_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
+export const CLIENT_UPLOAD_MIME_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "video/mp4",
+] as const;
+
+const CLIENT_UPLOAD_ROLES = new Set(["owner", "admin", "editor"]);
+
+export type ClientUploadContext =
+  | {
+      ok: true;
+      userId: string;
+      userEmail: string;
+      orgId: string;
+      role: string;
+    }
+  | {
+      ok: false;
+      error: string;
+      status: 401 | 403;
+    };
+
+export async function getClientUploadContext(): Promise<ClientUploadContext> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { ok: false, error: "Authentication required.", status: 401 };
+  }
+
+  const { data: member, error } = await supabase
+    .from("org_members")
+    .select("org_id, role")
+    .eq("user_id", user.id)
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, error: error.message, status: 403 };
+  }
+
+  if (!member?.org_id || !CLIENT_UPLOAD_ROLES.has(member.role)) {
+    return {
+      ok: false,
+      error: "Permission denied: an editor, admin, or owner role is required.",
+      status: 403,
+    };
+  }
+
+  return {
+    ok: true,
+    userId: user.id,
+    userEmail: user.email || "client",
+    orgId: member.org_id,
+    role: member.role,
+  };
+}
+
+/**
+ * Ensures the service-role-managed media bucket exists. New buckets are created
+ * as public so uploaded assets can be served directly; existing bucket
+ * visibility is left untouched.
+ */
+export async function ensureMediaBucket(): Promise<void> {
+  const admin = createAdminClient();
+  const { data: buckets, error } = await admin.storage.listBuckets();
+
+  if (error) {
+    throw new Error(`Could not inspect Supabase Storage buckets: ${error.message}`);
+  }
+
+  if ((buckets || []).some((bucket) => bucket.name === MEDIA_BUCKET)) {
+    return;
+  }
+
+  const { error: createError } = await admin.storage.createBucket(MEDIA_BUCKET, {
+    public: true,
+  });
+
+  if (createError && !/already exists/i.test(createError.message)) {
+    throw new Error(
+      `Could not create Supabase Storage bucket '${MEDIA_BUCKET}': ${createError.message}`
+    );
+  }
+}
+
+export type ClientUploadMetadata = {
+  filename: string;
+  contentType: string;
+  size: number;
+};
+
+export function validateClientUploadMetadata(input: {
+  filename: unknown;
+  contentType: unknown;
+  size: unknown;
+}):
+  | { ok: true; value: ClientUploadMetadata }
+  | { ok: false; error: string } {
+  const filename = typeof input.filename === "string" ? input.filename.trim() : "";
+  const contentType =
+    typeof input.contentType === "string" ? input.contentType.trim().toLowerCase() : "";
+  const size = Number(input.size);
+
+  if (!filename || filename.length > 255) {
+    return { ok: false, error: "A valid file name is required." };
+  }
+
+  if (!Number.isFinite(size) || size <= 0) {
+    return { ok: false, error: "The file is empty or its size is invalid." };
+  }
+
+  if (size > CLIENT_UPLOAD_MAX_BYTES) {
+    return {
+      ok: false,
+      error: `File exceeds the maximum allowed size of ${Math.round(
+        CLIENT_UPLOAD_MAX_BYTES / (1024 * 1024)
+      )} MB.`,
+    };
+  }
+
+  if (!CLIENT_UPLOAD_MIME_TYPES.includes(contentType as (typeof CLIENT_UPLOAD_MIME_TYPES)[number])) {
+    return {
+      ok: false,
+      error: `Unsupported file format '${contentType || "unknown"}'. Allowed formats: JPG, PNG, WebP, MP4.`,
+    };
+  }
+
+  return {
+    ok: true,
+    value: { filename, contentType, size },
+  };
+}

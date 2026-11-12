@@ -4,13 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { generatePairingCodeForClient, logAuditEvent } from "@/lib/db/saas-store";
-import {
-  checkStorageCapacity,
-  getOrganizationQuota,
-} from "@/lib/db/quotas";
-import { verifyMagicBytes, validateFileSize, validateMimeType } from "@/lib/media/validation";
+import { getOrganizationQuota } from "@/lib/db/quotas";
 import { broadcastDeviceCommand, broadcastDeviceCommands } from "@/lib/device/broadcast";
-import crypto from "node:crypto";
 
 /**
  * Client Action: Generate single-use 6-character pairing code
@@ -41,125 +36,6 @@ export async function generatePairingCodeAction(deviceName?: string) {
   });
 
   return res;
-}
-
-/**
- * Client Action: High-Resolution Media Upload (Original Quality, Magic Bytes Checked)
- */
-export async function uploadMediaAction(formData: FormData) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-
-  if (!user) return { error: "Authentication required." };
-
-  const { data: member } = await supabase
-    .from("org_members")
-    .select("org_id")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (!member) return { error: "Organization not found." };
-
-  const file = formData.get("file") as File;
-  const width = parseInt(formData.get("width") as string) || null;
-  const height = parseInt(formData.get("height") as string) || null;
-  const durationSec = parseInt(formData.get("durationSec") as string) || 10;
-
-  if (!file) return { error: "No file provided." };
-
-  // 1. File size check: Max 25 MB (26214400 bytes)
-  const MAX_FILE_SIZE = 26214400;
-  const sizeCheck = validateFileSize(file.size, MAX_FILE_SIZE);
-  if (!sizeCheck.valid) return { error: sizeCheck.error };
-
-  // 2. MIME type check: JPG, PNG, WebP, MP4
-  const mime = file.type.toLowerCase();
-  const allowedMimes = ["image/jpeg", "image/png", "image/webp", "video/mp4"];
-  if (!allowedMimes.includes(mime)) {
-    return { error: `Unsupported file format '${mime}'. Allowed formats: JPG, PNG, WebP, MP4.` };
-  }
-
-  const quota = await checkStorageCapacity(member.org_id, file.size);
-  if (!quota.ok) {
-    return { error: quota.error, code: quota.code };
-  }
-
-  // 3. Magic Bytes Inspection on file buffer
-  const arrayBuffer = await file.arrayBuffer();
-  const buffer = new Uint8Array(arrayBuffer);
-  const isMagicValid = verifyMagicBytes(buffer, mime);
-  if (!isMagicValid) {
-    return { error: "Security validation failed: File content does not match reported extension." };
-  }
-
-  // 4. Upload original buffer to Supabase Storage (per-client folder)
-  const admin = createAdminClient();
-  const sanitizedName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const uniqueKey = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}-${sanitizedName}`;
-  const storagePath = `${member.org_id}/${uniqueKey}`;
-
-  const { error: uploadErr } = await admin.storage
-    .from("media")
-    .upload(storagePath, buffer, {
-      contentType: mime,
-      upsert: false,
-    });
-
-  if (uploadErr) {
-    return { error: `Storage upload failed: ${uploadErr.message}` };
-  }
-
-  // 5. Insert into media_assets table
-  const isVideo = mime.startsWith("video/");
-  const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
-
-  const { data: mediaRow, error: dbErr } = await admin
-    .from("media_assets")
-    .insert({
-      org_id: member.org_id,
-      title: file.name.replace(/\.[^/.]+$/, ""),
-      type: isVideo ? "video" : "image",
-      storage_path: storagePath,
-      mime_type: mime,
-      size_bytes: file.size,
-      sha256,
-      width,
-      height,
-      duration_ms: (durationSec > 0 ? durationSec : isVideo ? 15 : 10) * 1000,
-      created_by: user.id,
-    })
-    .select()
-    .single();
-
-  if (dbErr || !mediaRow) {
-    await admin.storage.from("media").remove([storagePath]);
-    return { error: `Database entry failed: ${dbErr?.message}` };
-  }
-
-  await logAuditEvent({
-    orgId: member.org_id,
-    actorEmail: user.email || "client",
-    action: "media_uploaded",
-    entityType: "media",
-    entityId: mediaRow.id,
-    metadata: { filename: file.name, size: file.size, mime },
-  });
-
-  revalidatePath("/client");
-
-  return {
-    success: true,
-    media: {
-      id: mediaRow.id,
-      title: mediaRow.title,
-      type: mediaRow.type,
-      storage_path: mediaRow.storage_path,
-      size_bytes: mediaRow.size_bytes,
-      width,
-      height,
-      duration_sec: durationSec,
-    },
-  };
 }
 
 /**
