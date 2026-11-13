@@ -24,12 +24,12 @@ async function main() {
 
   console.log("1. Logging into console...");
   await page.goto("http://localhost:3000/login", { waitUntil: "networkidle" });
-  await page.fill('input[name="email"]', "harsh.bansal@dhinfotech.in");
+  await page.fill('input[name="email"]', "datausingpc@gmail.com");
   
   // Get user password or set temporary known password via admin API to login reliably
   const adminSupabase = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
   const { data: users } = await adminSupabase.auth.admin.listUsers();
-  const user = users.users.find(u => u.email === "harsh.bansal@dhinfotech.in");
+  const user = users.users.find(u => u.email === "datausingpc@gmail.com");
   
   if (user) {
     await adminSupabase.auth.admin.updateUserById(user.id, {

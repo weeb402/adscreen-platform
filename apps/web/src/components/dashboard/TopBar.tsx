@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Plus, Download, Monitor, Laptop } from "lucide-react";
+import { ANDROID_APK_URL } from "@/lib/constants";
 
 interface TopBarProps {
   orgName: string;
@@ -31,7 +32,7 @@ export function TopBar({ orgName }: TopBarProps) {
         </a>
 
         <a
-          href="/app-debug.apk"
+          href={ANDROID_APK_URL}
           download="AdScreen-Standee-Player.apk"
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-neutral-100 hover:bg-neutral-200 text-neutral-900 border border-neutral-200 text-xs font-bold transition"
           title="Download Android APK (14.3 MB)"

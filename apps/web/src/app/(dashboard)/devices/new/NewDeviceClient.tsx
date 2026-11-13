@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { createDevice } from "@/app/devices/actions";
+import { ANDROID_APK_URL } from "@/lib/constants";
 import {
   Monitor,
   Smartphone,
@@ -325,7 +326,7 @@ export default function NewDeviceClient({ groups }: NewDeviceClientProps) {
                 <span>Windows App (.exe)</span>
               </a>
               <a
-                href="/app-debug.apk"
+                href={ANDROID_APK_URL}
                 download="AdScreen-Standee-Player.apk"
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white hover:bg-neutral-100 text-neutral-800 border border-neutral-300 text-[11px] font-bold transition shadow-xs"
               >

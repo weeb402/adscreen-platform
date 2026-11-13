@@ -22,7 +22,7 @@ async function run() {
   await section.screenshot({ path: "C:/Users/ADMIN/.gemini/antigravity/brain/314b32d6-3017-43d8-8e87-109310be3361/verify_standee_cards_with_real_media.png" });
   console.log("Section screenshot saved!");
 
-  await page.screenshot({ path: "C:/Users/ADMIN/.gemini/antigravity/brain/314b32d6-3017-43d8-8e87-109310be3361/verify_dashboard_4harshbansal.png" });
+  await page.screenshot({ path: "C:/Users/ADMIN/.gemini/antigravity/brain/314b32d6-3017-43d8-8e87-109310be3361/verify_dashboard.png" });
   console.log("Full screenshot saved!");
 
   await browser.close();

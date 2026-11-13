@@ -86,7 +86,7 @@ android {
 
     defaultConfig {
         applicationId = "com.adscreen.player"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
@@ -146,9 +146,19 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             isDebuggable = true
-            // Android emulator maps the host machine to 10.0.2.2. The Next.js
-            // backend runs on port 3000 (Supabase is no longer the base URL).
-            buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://10.0.2.2:3000\"")
+            // Public sideload builds point at the hosted production backend by
+            // default so a freshly installed APK can pair immediately. Local
+            // emulator development can override this with
+            // -Padscreen.serverUrl=http://10.0.2.2:3000 or ADSCREEN_SERVER_URL.
+            val debugServerUrl =
+                (project.findProperty("adscreen.serverUrl") as String?)
+                    ?: System.getenv("ADSCREEN_SERVER_URL")
+                    ?: "https://adscreen-web.vercel.app"
+            buildConfigField(
+                "String",
+                "DEFAULT_SERVER_URL",
+                "\"${debugServerUrl.trim().trimEnd('/')}\""
+            )
         }
     }
 

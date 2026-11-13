@@ -7,7 +7,7 @@ async function main() {
 
   // Login
   await page.goto("http://localhost:3000/login", { waitUntil: "networkidle" });
-  await page.fill('input[type="email"]', "harsh.bansal@dhinfotech.in");
+  await page.fill('input[type="email"]', "datausingpc@gmail.com");
   await page.fill('input[type="password"]', "TestPassword123!");
   await page.click('button[type="submit"]');
   await page.waitForURL("**/dashboard", { timeout: 10000 });

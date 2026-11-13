@@ -15,7 +15,7 @@ async function main() {
   const adminClient = createClient(supabaseUrl, serviceKey);
   const { data: linkData, error: linkErr } = await adminClient.auth.admin.generateLink({
     type: "magiclink",
-    email: "harsh.bansal@dhinfotech.in",
+    email: "datausingpc@gmail.com",
   });
 
   if (linkErr) {

@@ -41,6 +41,7 @@ import com.adscreen.player.BuildConfig
 import com.adscreen.player.core.crypto.EmergencyRecoveryVerifier
 import com.adscreen.player.core.crypto.KeyStoreManager
 import com.adscreen.player.core.crypto.PinVerifier
+import com.adscreen.player.core.util.nowIso8601
 import com.adscreen.player.data.api.DeviceApiClient
 import com.adscreen.player.data.cache.AssetCacheManager
 import com.adscreen.player.data.cache.MediaCacheManager
@@ -526,7 +527,7 @@ class PlayerActivity : ComponentActivity() {
                 mediaId = prevItem.mediaId,
                 campaignId = null,
                 playlistId = null,
-                startedAt = java.time.Instant.now().toString(),
+                startedAt = nowIso8601(),
                 durationMs = prevItem.durationMs,
                 completed = true
             )

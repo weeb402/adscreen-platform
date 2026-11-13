@@ -7,7 +7,7 @@ async function run() {
 
   console.log("Logging in...");
   await page.goto("http://localhost:3000/login", { waitUntil: "networkidle" });
-  await page.fill('input[name="email"]', "harsh.bansal@dhinfotech.in");
+  await page.fill('input[name="email"]', "datausingpc@gmail.com");
   await page.fill('input[name="password"]', "TestPassword123!");
   
   await Promise.all([

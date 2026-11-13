@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { Download, Check, Copy, Smartphone, Monitor, Shield } from "lucide-react";
 import { content } from "@/content/site";
-import { APP_URL } from "@/config";
+import { APP_URL, ANDROID_APK_URL } from "@/config";
 
 export function DownloadSection() {
   const { download } = content;
@@ -200,7 +200,7 @@ export function DownloadSection() {
                     </h3>
                   </div>
                   <span className="text-[11px] font-bold uppercase tracking-wider bg-red/10 text-red px-2.5 py-1 rounded-full">
-                    Android 8.0+
+                    Android 7.0+
                   </span>
                 </div>
 
@@ -233,7 +233,7 @@ export function DownloadSection() {
 
                 {/* Direct Download Button: Get APK */}
                 <a
-                  href="/downloads/app-debug.apk"
+                  href={ANDROID_APK_URL}
                   download="AdScreen-v1.0.0.apk"
                   className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-6 rounded-full font-bold text-sm bg-red text-white hover:bg-red-dark transition shadow-md focus:outline-none focus:ring-4 focus:ring-red/30"
                 >

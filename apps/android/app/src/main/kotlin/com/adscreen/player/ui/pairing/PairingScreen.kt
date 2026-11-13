@@ -48,8 +48,8 @@ fun PairingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // App Working Title. Long-press opens the technician server
-            // override PIN so the URL field stays hidden from customers.
+            // App Working Title. Long-press still opens the technician PIN
+            // dialog for locked-down deployments.
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.pointerInput(Unit) {
@@ -188,12 +188,27 @@ fun PairingScreen(
                         }
                     }
 
+                    // Public download builds need a discoverable way to point
+                    // the player at a custom deployment domain. The server URL
+                    // is not a secret, so the control is visible; the long-press
+                    // PIN flow above remains available for locked-down devices.
+                    TextButton(
+                        onClick = { showAdvanced = !showAdvanced },
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Text(
+                            text = if (showAdvanced) "Hide Server Settings" else "Custom Server Settings",
+                            fontSize = 12.sp,
+                            color = Color(0xFF818CF8)
+                        )
+                    }
+
                     if (showAdvanced) {
                         Text(
-                            text = "Technician server override",
+                            text = "Server Base URL (for example https://adscreen-web.vercel.app)",
                             fontSize = 11.sp,
                             color = Color(0xFFF59E0B),
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
                         )
                         OutlinedTextField(
                             value = serverUrl,
