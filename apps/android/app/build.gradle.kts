@@ -10,7 +10,6 @@ plugins {
 android {
     namespace = "com.adscreen.player"
     compileSdk = 35
-    buildToolsVersion = "36.0.0"
 
     // Release signing material lives outside Git in apps/android/keystore/.
     // CI can supply the same values via ADSCREEN_KEYSTORE_* environment

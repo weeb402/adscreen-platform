@@ -65,9 +65,10 @@ export async function getClientUploadContext(): Promise<ClientUploadContext> {
 }
 
 /**
- * Ensures the service-role-managed media bucket exists. New buckets are created
- * as public so uploaded assets can be served directly; existing bucket
- * visibility is left untouched.
+ * Ensures the service-role-managed media bucket exists and is public so the
+ * Android player can download uploaded assets directly over HTTPS. Existing
+ * buckets are repaired in place, since a bucket created before this check was
+ * added may have been left private.
  */
 export async function ensureMediaBucket(): Promise<void> {
   const admin = createAdminClient();
@@ -77,7 +78,23 @@ export async function ensureMediaBucket(): Promise<void> {
     throw new Error(`Could not inspect Supabase Storage buckets: ${error.message}`);
   }
 
-  if ((buckets || []).some((bucket) => bucket.name === MEDIA_BUCKET)) {
+  const existing = (buckets || []).find(
+    (bucket) => bucket.name === MEDIA_BUCKET
+  );
+
+  if (existing) {
+    if (existing.public) return;
+
+    const { error: updateError } = await admin.storage.updateBucket(
+      MEDIA_BUCKET,
+      { public: true }
+    );
+
+    if (updateError) {
+      throw new Error(
+        `Could not make Supabase Storage bucket '${MEDIA_BUCKET}' public: ${updateError.message}`
+      );
+    }
     return;
   }
 

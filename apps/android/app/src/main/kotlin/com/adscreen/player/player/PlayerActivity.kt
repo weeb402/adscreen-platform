@@ -149,7 +149,7 @@ class PlayerActivity : ComponentActivity() {
                                     }
                                 )
                             } else {
-                                FallbackReadyScreen()
+                                ReadyWaitingScreen()
                             }
 
                             // Hidden Corner Tap Target overlays (4 corners)
@@ -237,7 +237,7 @@ class PlayerActivity : ComponentActivity() {
             try {
                 val manifest = json.decodeFromString<ManifestResponse>(cached.second)
                 activePlaylist.clear()
-                activePlaylist.addAll(manifest.items.sortedBy { it.orderIndex })
+                activePlaylist.addAll(playableItems(manifest))
                 isPausedState.value = manifest.paused
             } catch (e: Exception) {
                 // Ignore parse error on stale cache
@@ -259,6 +259,25 @@ class PlayerActivity : ComponentActivity() {
             kioskManager.recordCleanRun()
         }
     }
+
+    /**
+     * Keeps only manifest entries that have a real playable source. The player
+     * never substitutes demo, bundled, or placeholder media: when a paired
+     * screen has no assigned ads the playlist is empty and the neutral
+     * Ready / Waiting for Content screen is shown instead.
+     */
+    private fun playableItems(manifest: ManifestResponse): List<ManifestItem> =
+        manifest.items
+            .filter { item ->
+                when (item.type) {
+                    "video", "image" ->
+                        !item.url.isNullOrBlank() ||
+                            cacheManager.getLocalFile(item.sha256) != null
+                    "website", "instagram" -> !item.url.isNullOrBlank()
+                    else -> false
+                }
+            }
+            .sortedBy { it.orderIndex }
 
     private fun startUpdateCheckLoop() {
         lifecycleScope.launch(Dispatchers.IO) {
@@ -336,9 +355,11 @@ class PlayerActivity : ComponentActivity() {
                     val activeSha256s = manifest.items.mapNotNull { it.sha256 }.toSet()
                     cacheManager.evictLru(activeSha256s)
 
+                    val playable = playableItems(manifest)
+
                     withContext(Dispatchers.Main) {
                         activePlaylist.clear()
-                        activePlaylist.addAll(manifest.items.sortedBy { it.orderIndex })
+                        activePlaylist.addAll(playable)
                         currentItemIndex.intValue = 0
                         isPausedState.value = manifest.paused
                     }
@@ -701,12 +722,17 @@ fun PlayerItemView(
         }
 
         else -> {
-            // Unknown type
+            // Unknown/placeholder items are never rendered as ads. Skip them so
+            // the playlist advances to the next real item.
             LaunchedEffect(item.id) {
-                delay(3000)
+                delay(500)
                 onItemFinished()
             }
-            FallbackReadyScreen()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            )
         }
     }
 }
@@ -756,7 +782,7 @@ fun UpdateAvailableDialog(
 }
 
 @Composable
-fun FallbackReadyScreen() {
+fun ReadyWaitingScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -767,18 +793,33 @@ fun FallbackReadyScreen() {
     ) {
         Text(
             text = BuildConfig.APP_NAME,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF64748B),
+            letterSpacing = 2.sp
+        )
+        Text(
+            text = "Ready",
             fontSize = 32.sp,
             fontWeight = FontWeight.Bold,
-            color = Color.White
+            color = Color.White,
+            modifier = Modifier.padding(top = 16.dp)
         )
         Text(
-            text = "Screen Ready for Content",
-            fontSize = 16.sp,
+            text = "Waiting for Content",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Medium,
             color = Color(0xFF818CF8),
-            modifier = Modifier.padding(top = 8.dp)
+            modifier = Modifier.padding(top = 4.dp)
         )
         Text(
-            text = "Assign a playlist or campaign from your web management console.",
+            text = "No ads are assigned to this screen yet.",
+            fontSize = 13.sp,
+            color = Color(0xFF94A3B8),
+            modifier = Modifier.padding(top = 16.dp)
+        )
+        Text(
+            text = "Assign a campaign or playlist from the Client Portal to start playback.",
             fontSize = 12.sp,
             color = Color(0xFF64748B),
             modifier = Modifier.padding(top = 4.dp)
