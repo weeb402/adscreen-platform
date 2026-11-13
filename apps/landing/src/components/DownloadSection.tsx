@@ -24,7 +24,7 @@ export function DownloadSection() {
   const [errorMessage, setErrorMessage] = useState("");
 
   const winSha = "610855c0f3abdf8abc26a76e20821ed8c8f49ded04c1b00cf60f7cdd9477d175";
-  const apkSha = "f05df320a9851aedc39c67308f5afb9ec2546a5644fe6609bb98cfaeabd88431";
+  const apkSha = "f0278c622c9ac2468c905caca697e9e35f1e2f4a82cd2874387509eaffd66ada";
 
   const copyWinChecksum = () => {
     navigator.clipboard.writeText(winSha);
@@ -212,11 +212,11 @@ export function DownloadSection() {
                 <div className="grid grid-cols-3 gap-2 py-3 px-4 bg-neutral-50 rounded-xl text-xs mb-4 border border-neutral-100">
                   <div>
                     <span className="text-neutral-500 text-[11px] block">Version</span>
-                    <span className="font-bold text-neutral-900">1.0.0</span>
+                    <span className="font-bold text-neutral-900">0.1.0</span>
                   </div>
                   <div>
                     <span className="text-neutral-500 text-[11px] block">File size</span>
-                    <span className="font-bold text-neutral-900">14.3 MB</span>
+                    <span className="font-bold text-neutral-900">14.5 MB</span>
                   </div>
                   <div>
                     <span className="text-neutral-500 text-[11px] block">Checksum</span>
@@ -234,7 +234,7 @@ export function DownloadSection() {
                 {/* Direct Download Button: Get APK */}
                 <a
                   href={ANDROID_APK_URL}
-                  download="AdScreen-v1.0.0.apk"
+                  download="AdScreen-Player-latest.apk"
                   className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-6 rounded-full font-bold text-sm bg-red text-white hover:bg-red-dark transition shadow-md focus:outline-none focus:ring-4 focus:ring-red/30"
                 >
                   <Download className="w-4 h-4" />
