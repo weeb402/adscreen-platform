@@ -119,6 +119,22 @@ class AssetCacheManager(
         }
     }
 
+    /**
+     * Deletes every cached file that is no longer referenced by the active
+     * playlist. Partial `.tmp` downloads for removed assets are discarded too,
+     * so the on-device cache always mirrors the current manifest.
+     */
+    fun pruneStale(activeNames: Set<String>) {
+        cacheDir.listFiles()?.forEach { file ->
+            val baseName = file.name.removeSuffix(".tmp")
+            val isActive =
+                activeNames.contains(file.name) || activeNames.contains(baseName)
+            if (!isActive) {
+                file.delete()
+            }
+        }
+    }
+
     fun clearAll() {
         cacheDir.listFiles()?.forEach { it.delete() }
     }

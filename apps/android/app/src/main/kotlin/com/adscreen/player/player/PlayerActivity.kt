@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.view.MotionEvent
+import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -14,6 +15,9 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -33,7 +37,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -96,6 +99,10 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Feature 3: keep the panel awake 24/7 and hide the status/navigation
+        // bars so the standee shows nothing but the active ad.
+        configureKioskWindow()
 
         keyStoreManager = KeyStoreManager(applicationContext)
         pinVerifier = PinVerifier(applicationContext)
@@ -199,6 +206,25 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Re-apply immersive mode whenever the player regains focus (dialogs,
+        // OTA prompts, or a system bar swipe can otherwise leave bars visible).
+        if (hasFocus) {
+            configureKioskWindow()
+        }
+    }
+
+    private fun configureKioskWindow() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
     private fun handlePairing(serverUrl: String, pairingCode: String) {
         lifecycleScope.launch {
             isPairingLoading.value = true
@@ -262,23 +288,32 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /**
-     * Keeps only manifest entries that have a real playable source. The player
-     * never substitutes demo, bundled, or placeholder media: when a paired
-     * screen has no assigned ads the playlist is empty and the neutral
-     * Ready / Waiting for Content screen is shown instead.
+     * Keeps only manifest entries that can be played from this device. Videos
+     * and images must already exist in the local media cache — they are never
+     * streamed — so playback keeps looping with no network. Websites still
+     * require a live URL. When a paired screen has no assigned ads the playlist
+     * is empty and the neutral Ready / Waiting for Content screen is shown.
      */
     private fun playableItems(manifest: ManifestResponse): List<ManifestItem> =
         manifest.items
             .filter { item ->
                 when (item.type) {
-                    "video", "image" ->
-                        !item.url.isNullOrBlank() ||
-                            cacheManager.getLocalFile(item.sha256) != null
+                    "video", "image" -> cacheManager.getLocalFile(item.sha256) != null
                     "website", "instagram" -> !item.url.isNullOrBlank()
                     else -> false
                 }
             }
             .sortedBy { it.orderIndex }
+
+    /**
+     * Cache file names owned by the current manifest. Used to delete assets
+     * that have been removed from the active playlist.
+     */
+    private fun activeCacheNames(manifest: ManifestResponse): Set<String> =
+        manifest.items.mapNotNull { item ->
+            if (item.type != "video" && item.type != "image") return@mapNotNull null
+            item.sha256?.takeIf { it.isNotBlank() } ?: "asset_${item.mediaId}"
+        }.toSet()
 
     private fun startUpdateCheckLoop() {
         lifecycleScope.launch(Dispatchers.IO) {
@@ -344,7 +379,10 @@ class PlayerActivity : ComponentActivity() {
                     val etag = res.etag
                     localDb.saveCachedManifest(etag, json.encodeToString(manifest))
 
-                    // Download assets to cache
+                    // Download every active video/image into the local cache.
+                    // Downloads are atomic (tmp -> final) and hash-verified, so
+                    // a half-written file is never considered playable.
+                    val activeNames = activeCacheNames(manifest)
                     manifest.items.forEach { item ->
                         val url = item.url
                         if (!url.isNullOrBlank() && (item.type == "video" || item.type == "image")) {
@@ -352,9 +390,10 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
 
-                    // Evict old cache items
-                    val activeSha256s = manifest.items.mapNotNull { it.sha256 }.toSet()
-                    cacheManager.evictLru(activeSha256s)
+                    // Remove files that are no longer in the active playlist,
+                    // then keep the remaining cache under its size quota.
+                    cacheManager.pruneStale(activeNames)
+                    cacheManager.evictLru(activeNames)
 
                     val playable = playableItems(manifest)
 
@@ -607,86 +646,102 @@ fun PlayerItemView(
     when (item.type) {
         "video" -> {
             val cachedFile = cacheManager.getLocalFile(item.sha256)
-            val videoUri = cachedFile?.let { android.net.Uri.fromFile(it) }
-                ?: item.url?.let { android.net.Uri.parse(it) }
 
-            val exoPlayer = remember(item.id, videoUri) {
-                val builder = ExoPlayer.Builder(context)
-                if (cachedFile == null) {
-                    builder.setMediaSourceFactory(
-                        DefaultMediaSourceFactory(
-                            MediaCacheManager.getDataSourceFactory(context)
-                        )
-                    )
+            if (cachedFile == null) {
+                // Not cached yet: never stream. Skip so the playlist stays
+                // healthy while the offline sync finishes downloading it.
+                LaunchedEffect(item.id) {
+                    delay(500)
+                    onItemFinished()
                 }
-                builder.build().apply {
-                    // Assign a slot length via duration_ms and loop the media
-                    // within that slot so short clips fill the full ad time.
-                    repeatMode = Player.REPEAT_MODE_ONE
-                    playWhenReady = !isPaused
-                    if (videoUri != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                )
+            } else {
+                val videoUri = android.net.Uri.fromFile(cachedFile)
+
+                val exoPlayer = remember(item.id, cachedFile.absolutePath) {
+                    ExoPlayer.Builder(context).build().apply {
+                        // Assign a slot length via duration_ms and loop the
+                        // local media within that slot so short clips fill the
+                        // full ad time even when the network is down.
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        playWhenReady = !isPaused
                         setMediaItem(MediaItem.fromUri(videoUri))
                         prepare()
                     }
                 }
-            }
 
-            LaunchedEffect(exoPlayer, isPaused) {
-                exoPlayer.playWhenReady = !isPaused
-            }
-
-            LaunchedEffect(item.id, isPaused) {
-                if (!isPaused) {
-                    delay(item.durationMs.toLong().coerceAtLeast(1000L))
-                    onItemFinished()
+                LaunchedEffect(exoPlayer, isPaused) {
+                    exoPlayer.playWhenReady = !isPaused
                 }
-            }
 
-            DisposableEffect(exoPlayer) {
-                onDispose {
-                    exoPlayer.release()
-                }
-            }
-
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = exoPlayer
-                        useController = false
-                        resizeMode =
-                            if (item.fitMode == "cover") {
-                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            } else {
-                                AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            }
-                        setShutterBackgroundColor(android.graphics.Color.BLACK)
-                        layoutParams = FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT,
-                            FrameLayout.LayoutParams.MATCH_PARENT
-                        )
+                LaunchedEffect(item.id, isPaused) {
+                    if (!isPaused) {
+                        delay(item.durationMs.toLong().coerceAtLeast(1000L))
+                        onItemFinished()
                     }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                }
+
+                DisposableEffect(exoPlayer) {
+                    onDispose {
+                        exoPlayer.release()
+                    }
+                }
+
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = exoPlayer
+                            useController = false
+                            resizeMode =
+                                if (item.fitMode == "cover") {
+                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                } else {
+                                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         "image" -> {
             val cachedFile = cacheManager.getLocalFile(item.sha256)
-            val imageModel = cachedFile ?: item.url
 
-            LaunchedEffect(item.id, isPaused) {
-                if (!isPaused) {
-                    delay(item.durationMs.toLong().coerceAtLeast(1000L))
+            if (cachedFile == null) {
+                LaunchedEffect(item.id) {
+                    delay(500)
                     onItemFinished()
                 }
-            }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                )
+            } else {
+                LaunchedEffect(item.id, isPaused) {
+                    if (!isPaused) {
+                        delay(item.durationMs.toLong().coerceAtLeast(1000L))
+                        onItemFinished()
+                    }
+                }
 
-            AsyncImage(
-                model = imageModel,
-                contentDescription = item.title,
-                contentScale = if (item.fitMode == "cover") ContentScale.Crop else ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
+                AsyncImage(
+                    model = cachedFile,
+                    contentDescription = item.title,
+                    contentScale = if (item.fitMode == "cover") ContentScale.Crop else ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         "website", "instagram" -> {
