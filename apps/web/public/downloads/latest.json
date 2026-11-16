@@ -3,8 +3,8 @@
   "versionCode": 5,
   "android": {
     "fileName": "adscreen-player-latest.apk",
-    "sizeBytes": 0,
-    "sha256": "",
+    "sizeBytes": 14522568,
+    "sha256": "d94e73f6290d35669f7fc8cbaad92c65dabf4507c62e3bffc78af1d36d691ad5",
     "minOs": "Android 7.0+",
     "downloadUrl": "https://dtokpxjcrcyrwzisrvva.supabase.co/storage/v1/object/public/releases/adscreen-player-latest.apk"
   },
