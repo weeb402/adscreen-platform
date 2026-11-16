@@ -1,10 +1,10 @@
 ﻿{
-    "releasedAt":  "2026-11-17T00:00:00.000Z",
+    "releasedAt":  "2026-11-16T20:15:00.000Z",
     "versionCode":  7,
     "version":  "1.3.1",
     "android":  {
-                    "sizeBytes":  0,
-                    "sha256":  "PENDING_RELEASE_SHA256",
+                    "sizeBytes":  3842592,
+                    "sha256":  "e6702a4ab8edcc9976fa3e804d9faa33726a0ac59a04d2fdf8174aab97c9558d",
                     "downloadUrl":  "https://adscreen-web.vercel.app/downloads/adscreen-player-latest.apk",
                     "fileName":  "adscreen-player-latest.apk",
                     "minOs":  "Android 7.0+"
