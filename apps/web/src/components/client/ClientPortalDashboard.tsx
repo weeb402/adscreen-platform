@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { signOut } from "@/app/auth/actions";
 import {
   generatePairingCodeAction,
@@ -31,6 +32,7 @@ import {
   ShieldAlert,
   HardDrive,
   CreditCard,
+  Unlink,
 } from "lucide-react";
 import { ClientOrganization, StandeeDevice, MediaItem } from "@/lib/types/saas";
 
@@ -171,6 +173,7 @@ export function ClientPortalDashboard({
   clientEmail,
   isPreview = false,
 }: ClientPortalProps) {
+  const router = useRouter();
   const [screens, setScreens] = useState<StandeeDevice[]>(initialScreens);
   const [media, setMedia] = useState<MediaItem[]>(initialMedia);
   const [selectedScreenIds, setSelectedScreenIds] = useState<string[]>(
@@ -194,6 +197,7 @@ export function ClientPortalDashboard({
   const [actionLoading, setActionLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [billingLoading, setBillingLoading] = useState<string | null>(null);
+  const [unpairingId, setUnpairingId] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -274,6 +278,51 @@ export function ClientPortalDashboard({
       setSelectedScreenIds([]);
     } else {
       setSelectedScreenIds(screens.map((s) => s.id));
+    }
+  };
+
+  // Free a screen slot and detach the standee from this organization.
+  const handleUnpairScreen = async (screen: StandeeDevice) => {
+    if (unpairingId) return;
+
+    const confirmed = window.confirm(
+      `Unpair "${screen.name}"?\n\nThe screen will stop playing your ads and return to the pairing screen. This frees one screen slot immediately.`
+    );
+    if (!confirmed) return;
+
+    setUnpairingId(screen.id);
+    try {
+      const response = await fetch(`/api/client/screens/${screen.id}/unpair`, {
+        method: "POST",
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        screensRemaining?: number;
+        screenLimit?: number | null;
+      };
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data.error === "string"
+            ? data.error
+            : "The screen could not be unpaired."
+        );
+      }
+
+      setScreens((prev) => prev.filter((s) => s.id !== screen.id));
+      setSelectedScreenIds((prev) => prev.filter((id) => id !== screen.id));
+      showToast(
+        `Screen unpaired. ${data.screensRemaining ?? screens.length - 1}/${
+          data.screenLimit ?? clientOrg.screen_limit
+        } slots in use.`
+      );
+      router.refresh();
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : "Could not unpair the screen."
+      );
+    } finally {
+      setUnpairingId(null);
     }
   };
 
@@ -703,11 +752,31 @@ export function ClientPortalDashboard({
                       </div>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-neutral-800 flex items-center justify-between text-xs">
-                      <span className="text-neutral-500">Live State</span>
-                      <span className={`font-bold capitalize ${screen.state === "playing" ? "text-green-400" : screen.state === "paused" ? "text-amber-400" : "text-neutral-400"}`}>
-                        {screen.state}
-                      </span>
+                    <div className="mt-4 pt-3 border-t border-neutral-800 flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-neutral-500">Live State</span>
+                        <span className={`font-bold capitalize ${screen.state === "playing" ? "text-green-400" : screen.state === "paused" ? "text-amber-400" : "text-neutral-400"}`}>
+                          {screen.state}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={unpairingId !== null}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void handleUnpairScreen(screen);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-neutral-700 bg-neutral-950/70 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-neutral-400 transition hover:border-red-700 hover:bg-red-950/40 hover:text-red-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                        title={`Unpair ${screen.name}`}
+                      >
+                        {unpairingId === screen.id ? (
+                          <Loader2 className="w-3 h-3 animate-spin text-red-400" />
+                        ) : (
+                          <Unlink className="w-3 h-3" />
+                        )}
+                        <span>{unpairingId === screen.id ? "Unpairing" : "Unpair"}</span>
+                      </button>
                     </div>
                   </div>
                 );

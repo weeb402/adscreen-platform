@@ -6,6 +6,10 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { generatePairingCodeForClient, logAuditEvent } from "@/lib/db/saas-store";
 import { getOrganizationQuota } from "@/lib/db/quotas";
 import { broadcastDeviceCommand, broadcastDeviceCommands } from "@/lib/device/broadcast";
+import {
+  removeMediaFromClientPlaylists,
+  syncClientAdPlaylist,
+} from "@/lib/media/client-ads";
 
 /**
  * Client Action: Generate single-use 6-character pairing code
@@ -74,8 +78,14 @@ export async function deleteClientMediaAction(mediaId: string) {
     await admin.storage.from("media").remove([asset.storage_path]);
   }
 
+  // playlist_items.media_id is ON DELETE RESTRICT: unlink the asset first.
+  await removeMediaFromClientPlaylists(member.org_id, mediaId);
+
   // Delete from DB
   await admin.from("media_assets").delete().eq("id", mediaId).eq("org_id", member.org_id);
+
+  // Rebuild the loop order and fallback assignment from the remaining assets.
+  await syncClientAdPlaylist(member.org_id);
 
   await logAuditEvent({
     orgId: member.org_id,
@@ -163,6 +173,13 @@ export async function controlClientPlaybackAction(
 
   const targetIds = validDevices.map((d) => d.id);
   const nowIso = new Date().toISOString();
+
+  // START ADS must guarantee an actually playable manifest: make sure the
+  // organization playlist exists, is in sync with the media library, and is
+  // assigned as the fallback for every selected screen.
+  if (commandType === "start") {
+    await syncClientAdPlaylist(member.org_id, { deviceIds: targetIds });
+  }
 
   // Canonical command types accepted by the public.command_type enum.
   let commandTypeValue: "play" | "resume" | "pause" | "stop";

@@ -92,6 +92,27 @@ data class UpdateCheckResponse(
     @SerialName("release") val release: AppRelease? = null
 )
 
+/**
+ * Public update manifest served from
+ * https://adscreen-web.vercel.app/downloads/latest.json
+ */
+@Serializable
+data class LatestAndroidRelease(
+    @SerialName("fileName") val fileName: String = "",
+    @SerialName("sizeBytes") val sizeBytes: Long = 0L,
+    @SerialName("sha256") val sha256: String? = null,
+    @SerialName("minOs") val minOs: String? = null,
+    @SerialName("downloadUrl") val downloadUrl: String = ""
+)
+
+@Serializable
+data class LatestManifest(
+    @SerialName("version") val version: String = "",
+    @SerialName("versionCode") val versionCode: Int = 0,
+    @SerialName("android") val android: LatestAndroidRelease? = null,
+    @SerialName("releasedAt") val releasedAt: String? = null
+)
+
 @Serializable
 data class CommandItem(
     @SerialName("id") val id: String,

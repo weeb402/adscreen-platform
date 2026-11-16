@@ -108,3 +108,15 @@ export async function authenticateDeviceRequest(
 ): Promise<DeviceAuthResult> {
   return authenticateDeviceHeaders(authHeader, deviceIdHeader);
 }
+
+/**
+ * Canonical device error body. A 401 means the credential is gone (the screen
+ * was unpaired or its secret was rotated), so Android clients can safely wipe
+ * their local enrollment and return to the pairing screen.
+ */
+export function deviceAuthErrorPayload(auth: DeviceAuthFailure) {
+  return {
+    error: auth.error,
+    ...(auth.error.status === 401 ? { unpaired: true } : {}),
+  };
+}

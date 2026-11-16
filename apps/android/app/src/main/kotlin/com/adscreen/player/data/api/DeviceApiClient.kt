@@ -11,6 +11,13 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
+/**
+ * Thrown when the backend rejects a device credential with HTTP 401. This
+ * happens when the screen was unpaired in the client portal or its secret was
+ * rotated; the player must wipe local enrollment and re-enter pairing.
+ */
+class DeviceUnpairedException(message: String = "Device is no longer paired") : Exception(message)
+
 class DeviceApiClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -78,6 +85,12 @@ class DeviceApiClient(
                 return@withContext ManifestResult.NotModified
             }
 
+            if (response.code == 401) {
+                return@withContext ManifestResult.Error(
+                    DeviceUnpairedException("Manifest rejected this device credential")
+                )
+            }
+
             val bodyStr = response.body?.string() ?: ""
             if (response.isSuccessful) {
                 val manifest = json.decodeFromString<ManifestResponse>(bodyStr)
@@ -109,6 +122,10 @@ class DeviceApiClient(
             val response = client.newCall(request).execute()
             val bodyStr = response.body?.string() ?: ""
 
+            if (response.code == 401) {
+                throw DeviceUnpairedException("Heartbeat rejected this device credential")
+            }
+
             if (response.isSuccessful) {
                 Result.success(json.decodeFromString<HeartbeatResponse>(bodyStr))
             } else {
@@ -134,6 +151,10 @@ class DeviceApiClient(
 
             val response = client.newCall(request).execute()
             val bodyStr = response.body?.string() ?: ""
+
+            if (response.code == 401) {
+                throw DeviceUnpairedException("Commands rejected this device credential")
+            }
 
             if (response.isSuccessful) {
                 val listResp = json.decodeFromString<CommandsListResponse>(bodyStr)
@@ -164,6 +185,9 @@ class DeviceApiClient(
                 .build()
 
             val response = client.newCall(request).execute()
+            if (response.code == 401) {
+                throw DeviceUnpairedException("Command acknowledgement rejected this device credential")
+            }
             if (response.isSuccessful) {
                 Result.success(Unit)
             } else {
@@ -190,6 +214,9 @@ class DeviceApiClient(
                 .build()
 
             val response = client.newCall(request).execute()
+            if (response.code == 401) {
+                throw DeviceUnpairedException("Events rejected this device credential")
+            }
             if (response.isSuccessful) {
                 Result.success(Unit)
             } else {
@@ -224,6 +251,10 @@ class DeviceApiClient(
             val response = client.newCall(request).execute()
             val bodyStr = response.body?.string() ?: ""
 
+            if (response.code == 401) {
+                throw DeviceUnpairedException("Update check rejected this device credential")
+            }
+
             if (response.isSuccessful) {
                 Result.success(json.decodeFromString<UpdateCheckResponse>(bodyStr))
             } else {
@@ -248,6 +279,10 @@ class DeviceApiClient(
 
             val response = client.newCall(request).execute()
             val bodyStr = response.body?.string() ?: ""
+
+            if (response.code == 401) {
+                throw DeviceUnpairedException("PIN policy rejected this device credential")
+            }
 
             if (response.isSuccessful) {
                 Result.success(json.decodeFromString<PinPolicyResponse>(bodyStr))
@@ -277,6 +312,10 @@ class DeviceApiClient(
 
             val response = client.newCall(request).execute()
             val bodyStr = response.body?.string() ?: ""
+
+            if (response.code == 401) {
+                throw DeviceUnpairedException("Media URL rejected this device credential")
+            }
 
             if (response.isSuccessful) {
                 val resp = json.decodeFromString<MediaUrlResponse>(bodyStr)

@@ -1,8 +1,6 @@
 package com.adscreen.player.player
 
 import android.annotation.SuppressLint
-import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
@@ -44,12 +42,15 @@ import com.adscreen.player.BuildConfig
 import com.adscreen.player.core.crypto.EmergencyRecoveryVerifier
 import com.adscreen.player.core.crypto.KeyStoreManager
 import com.adscreen.player.core.crypto.PinVerifier
+import com.adscreen.player.core.update.ApkInstaller
+import com.adscreen.player.core.update.AppUpdateManager
+import com.adscreen.player.core.update.AvailableUpdate
 import com.adscreen.player.core.util.nowIso8601
 import com.adscreen.player.data.api.DeviceApiClient
+import com.adscreen.player.data.api.DeviceUnpairedException
 import com.adscreen.player.data.cache.AssetCacheManager
 import com.adscreen.player.data.cache.MediaCacheManager
 import com.adscreen.player.data.db.LocalDatabase
-import com.adscreen.player.data.model.AppRelease
 import com.adscreen.player.data.model.EventsBatchRequest
 import com.adscreen.player.data.model.HeartbeatRequest
 import com.adscreen.player.data.model.ManifestItem
@@ -72,6 +73,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var cacheManager: AssetCacheManager
     private lateinit var apiClient: DeviceApiClient
     private lateinit var kioskManager: KioskManager
+    private lateinit var appUpdateManager: AppUpdateManager
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -91,8 +93,13 @@ class PlayerActivity : ComponentActivity() {
     private val pinError = mutableStateOf<String?>(null)
 
     // OTA update dialog
-    private val availableRelease = mutableStateOf<AppRelease?>(null)
+    private val availableUpdate = mutableStateOf<AvailableUpdate?>(null)
+    private val updateDownloading = mutableStateOf(false)
+    private val updateProgress = mutableStateOf(0)
+    private val updateError = mutableStateOf<String?>(null)
     private var dismissedUpdateVersionCode = 0
+    private var unpairedHandled = false
+    private var updateCheckJob: Job? = null
 
     // Hidden gesture: 5 corner taps in 3 seconds
     private val cornerTapTimes = mutableListOf<Long>()
@@ -112,6 +119,7 @@ class PlayerActivity : ComponentActivity() {
         cacheManager = AssetCacheManager(applicationContext, okHttpClient)
         apiClient = DeviceApiClient(okHttpClient)
         kioskManager = KioskManager(applicationContext)
+        appUpdateManager = AppUpdateManager(cacheDir, okHttpClient)
 
         kioskManager.recordAppStart()
         isEnrolledState.value = keyStoreManager.isEnrolled()
@@ -143,7 +151,10 @@ class PlayerActivity : ComponentActivity() {
                         val playlist = activePlaylist
                         val currentIndex by remember { currentItemIndex }
                         val isPaused by remember { isPausedState }
-                        val updateRelease by remember { availableRelease }
+                        val update by remember { availableUpdate }
+                        val downloadingUpdate by remember { updateDownloading }
+                        val downloadProgress by remember { updateProgress }
+                        val updateErrorMessage by remember { updateError }
                         val currentItem = playlist.getOrNull(currentIndex)
 
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -184,18 +195,18 @@ class PlayerActivity : ComponentActivity() {
                                 )
                             }
 
-                            val release = updateRelease
+                            val release = update
                             if (release != null) {
                                 UpdateAvailableDialog(
-                                    release = release,
-                                    onDownload = { openUpdateDownload(release) },
-                                    onDismiss = if (release.mandatory) {
-                                        null
-                                    } else {
-                                        {
-                                            dismissedUpdateVersionCode = release.versionCode
-                                            availableRelease.value = null
-                                        }
+                                    update = release,
+                                    isDownloading = downloadingUpdate,
+                                    progress = downloadProgress,
+                                    errorMessage = updateErrorMessage,
+                                    onUpdateNow = { downloadAndInstallUpdate(release) },
+                                    onLater = {
+                                        dismissedUpdateVersionCode = release.versionCode
+                                        availableUpdate.value = null
+                                        updateError.value = null
                                     }
                                 )
                             }
@@ -242,6 +253,8 @@ class PlayerActivity : ComponentActivity() {
                     serverUrl = serverUrl
                 )
                 isEnrolledState.value = true
+                unpairedHandled = false
+                pairingError.value = null
 
                 // Start playback and telemetry
                 startPlaybackPipeline()
@@ -298,7 +311,7 @@ class PlayerActivity : ComponentActivity() {
         manifest.items
             .filter { item ->
                 when (item.type) {
-                    "video", "image" -> cacheManager.getLocalFile(item.sha256) != null
+                    "video", "image" -> cacheManager.getLocalFile(item.sha256, item.mediaId) != null
                     "website", "instagram" -> !item.url.isNullOrBlank()
                     else -> false
                 }
@@ -316,46 +329,93 @@ class PlayerActivity : ComponentActivity() {
         }.toSet()
 
     private fun startUpdateCheckLoop() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            delay(5_000)
+        if (updateCheckJob?.isActive == true) return
+
+        updateCheckJob = lifecycleScope.launch(Dispatchers.IO) {
+            delay(3_000)
             while (isActive) {
                 try {
-                    val serverUrl = keyStoreManager.getServerUrl()
-                    val deviceId = keyStoreManager.getDeviceId()
-                    val secret = keyStoreManager.getDeviceSecret()
-                    if (deviceId != null && secret != null) {
-                        apiClient.checkForUpdate(
-                            serverUrl = serverUrl,
-                            deviceId = deviceId,
-                            deviceSecret = secret,
-                            currentVersionCode = BuildConfig.VERSION_CODE,
-                            platform = "android"
-                        ).onSuccess { response ->
-                            val release = response.release
-                            if (
-                                response.updateAvailable &&
-                                release != null &&
-                                release.versionCode > dismissedUpdateVersionCode
-                            ) {
-                                withContext(Dispatchers.Main) {
-                                    availableRelease.value = release
-                                }
+                    val latest = appUpdateManager.fetchLatest(keyStoreManager.getServerUrl())
+                    val update = appUpdateManager.resolveUpdate(
+                        latest = latest,
+                        currentVersionCode = BuildConfig.VERSION_CODE
+                    )
+
+                    if (
+                        update != null &&
+                        update.versionCode > dismissedUpdateVersionCode
+                    ) {
+                        withContext(Dispatchers.Main) {
+                            if (availableUpdate.value == null) {
+                                updateError.value = null
+                                availableUpdate.value = update
                             }
                         }
                     }
                 } catch (e: Exception) {
-                    // Offline or update endpoint unavailable: retry next cycle.
+                    // Offline or manifest unavailable: retry on the next cycle.
                 }
-                delay(6 * 60 * 60 * 1000L)
+                delay(15 * 60 * 1000L)
             }
         }
     }
 
-    private fun openUpdateDownload(release: AppRelease) {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.downloadUrl)))
-        } catch (e: Exception) {
-            // The dialog remains available so the operator can retry.
+    private fun downloadAndInstallUpdate(update: AvailableUpdate) {
+        if (updateDownloading.value) return
+
+        updateDownloading.value = true
+        updateProgress.value = 0
+        updateError.value = null
+
+        lifecycleScope.launch {
+            val apkFile = withContext(Dispatchers.IO) {
+                appUpdateManager.download(update) { percent ->
+                    runOnUiThread { updateProgress.value = percent }
+                }
+            }
+
+            updateDownloading.value = false
+
+            if (apkFile == null) {
+                updateError.value =
+                    "The update download failed. Check the network connection and try again."
+                return@launch
+            }
+
+            val installerOpened = ApkInstaller.install(this@PlayerActivity, apkFile)
+            if (installerOpened) {
+                updateProgress.value = 0
+                availableUpdate.value = null
+            } else {
+                updateError.value =
+                    "Could not open the Android package installer. Allow installs from this app and retry."
+            }
+        }
+    }
+
+    private fun handleUnpaired() {
+        if (unpairedHandled) return
+        unpairedHandled = true
+
+        lifecycleScope.launch(Dispatchers.Main) {
+            keyStoreManager.clearCredentials()
+            localDb.clearCachedManifest()
+            activePlaylist.clear()
+            currentItemIndex.intValue = 0
+            isPausedState.value = true
+            availableUpdate.value = null
+            updateDownloading.value = false
+            updateProgress.value = 0
+            updateError.value = null
+
+            if (kioskManager.isKioskActive()) {
+                kioskManager.exitKiosk(this@PlayerActivity)
+            }
+            isKioskActiveState.value = kioskManager.isKioskActive()
+
+            pairingError.value =
+                "This screen was unpaired from the client portal. Enter a new pairing code to reconnect."
+            isEnrolledState.value = false
         }
     }
 
@@ -408,6 +468,10 @@ class PlayerActivity : ComponentActivity() {
                     // Cache is fresh, nothing to change
                 }
                 is DeviceApiClient.ManifestResult.Error -> {
+                    if (res.exception is DeviceUnpairedException) {
+                        handleUnpaired()
+                        return@launch
+                    }
                     // Offline fallback: continue playing from local cache
                 }
             }
@@ -437,6 +501,10 @@ class PlayerActivity : ComponentActivity() {
                     )
 
                     val hbResult = apiClient.heartbeat(serverUrl, deviceId, secret, heartbeatReq)
+                    if (hbResult.exceptionOrNull() is DeviceUnpairedException) {
+                        handleUnpaired()
+                        return@launch
+                    }
                     val hb = hbResult.getOrNull()
                     if (hb != null) {
                         withContext(Dispatchers.Main) {
@@ -464,6 +532,10 @@ class PlayerActivity : ComponentActivity() {
                     // 2. Flush pending events & playback logs
                     flushTelemetry(serverUrl, deviceId, secret)
                 } catch (e: Exception) {
+                    if (e is DeviceUnpairedException) {
+                        handleUnpaired()
+                        break
+                    }
                     // Backoff on network error
                 }
                 delay(60000) // 60 seconds
@@ -473,6 +545,9 @@ class PlayerActivity : ComponentActivity() {
 
     private suspend fun processPendingCommands(serverUrl: String, deviceId: String, secret: String) {
         val cmdsResult = apiClient.fetchCommands(serverUrl, deviceId, secret)
+        if (cmdsResult.exceptionOrNull() is DeviceUnpairedException) {
+            throw DeviceUnpairedException("Commands rejected this device credential")
+        }
         cmdsResult.onSuccess { commands ->
             for (cmd in commands) {
                 var succeeded = true
@@ -550,6 +625,9 @@ class PlayerActivity : ComponentActivity() {
 
         val batch = EventsBatchRequest(events = events, playbackLogs = logs)
         val res = apiClient.sendEventsBatch(serverUrl, deviceId, secret, batch)
+        if (res.exceptionOrNull() is DeviceUnpairedException) {
+            throw DeviceUnpairedException("Events rejected this device credential")
+        }
         if (res.isSuccess) {
             localDb.removeEvents(events.map { it.idempotencyKey })
             localDb.removePlaybackLogs(logs.map { it.idempotencyKey })
@@ -645,7 +723,7 @@ fun PlayerItemView(
 
     when (item.type) {
         "video" -> {
-            val cachedFile = cacheManager.getLocalFile(item.sha256)
+            val cachedFile = cacheManager.getLocalFile(item.sha256, item.mediaId)
 
             if (cachedFile == null) {
                 // Not cached yet: never stream. Skip so the playlist stays
@@ -715,7 +793,7 @@ fun PlayerItemView(
         }
 
         "image" -> {
-            val cachedFile = cacheManager.getLocalFile(item.sha256)
+            val cachedFile = cacheManager.getLocalFile(item.sha256, item.mediaId)
 
             if (cachedFile == null) {
                 LaunchedEffect(item.id) {
@@ -795,44 +873,93 @@ fun PlayerItemView(
 
 @Composable
 fun UpdateAvailableDialog(
-    release: AppRelease,
-    onDownload: () -> Unit,
-    onDismiss: (() -> Unit)?
+    update: AvailableUpdate,
+    isDownloading: Boolean,
+    progress: Int,
+    errorMessage: String?,
+    onUpdateNow: () -> Unit,
+    onLater: () -> Unit
 ) {
     AlertDialog(
-        onDismissRequest = { onDismiss?.invoke() },
+        onDismissRequest = {
+            if (!isDownloading) onLater()
+        },
+        containerColor = Color(0xFF0B1020),
+        titleContentColor = Color.White,
+        textContentColor = Color(0xFFE2E8F0),
         title = {
             Text(
-                text = if (release.mandatory) "Required Update" else "Update Available",
-                fontWeight = FontWeight.Bold
+                text = "New Update Available (v${update.versionName})",
+                fontWeight = FontWeight.Black,
+                fontSize = 20.sp,
+                color = Color.White
             )
         },
         text = {
-            Column {
-                Text("AdScreen Player ${release.versionName} is available.")
-                if (release.mandatory) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Install the latest AdScreen Player to keep this screen synced and secure.",
+                    fontSize = 13.sp,
+                    color = Color(0xFFCBD5E1)
+                )
+
+                if (isDownloading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .background(Color(0xFF1E293B)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress.coerceIn(0, 100) / 100f)
+                                .fillMaxHeight()
+                                .background(Color(0xFFFDE047))
+                        )
+                    }
                     Text(
-                        text = "This update is required to keep this screen connected.",
-                        color = MaterialTheme.colorScheme.error,
+                        text = "Downloading update… $progress%",
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 8.dp)
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFDE047)
+                    )
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFFCA5A5)
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDownload) {
-                Text("Download")
+            Button(
+                onClick = onUpdateNow,
+                enabled = !isDownloading,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFD60002),
+                    contentColor = Color.White,
+                    disabledContainerColor = Color(0xFF7F1D1D),
+                    disabledContentColor = Color(0xFFFCA5A5)
+                )
+            ) {
+                Text(
+                    text = if (isDownloading) "Downloading…" else "Update Now",
+                    fontWeight = FontWeight.Bold
+                )
             }
         },
-        dismissButton = if (onDismiss != null) {
-            {
-                TextButton(onClick = onDismiss) {
-                    Text("Later")
-                }
+        dismissButton = {
+            TextButton(onClick = onLater, enabled = !isDownloading) {
+                Text(
+                    text = "Later",
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFFDE047)
+                )
             }
-        } else {
-            null
         }
     )
 }

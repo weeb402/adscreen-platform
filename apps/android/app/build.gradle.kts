@@ -88,8 +88,8 @@ android {
         applicationId = "com.adscreen.player"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -146,6 +146,16 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             isDebuggable = true
+            // Sideload updates are only accepted when the signing key matches the
+            // previously installed APK. CI builds therefore use the same
+            // committed release keystore for debug artifacts. If the keystore is
+            // missing locally, fall back to the default debug signing config.
+            signingConfig =
+                if (releaseSigningReady) {
+                    signingConfigs.getByName("release")
+                } else {
+                    signingConfigs.getByName("debug")
+                }
             // Public sideload builds point at the hosted production backend by
             // default so a freshly installed APK can pair immediately. Local
             // emulator development can override this with

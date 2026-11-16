@@ -7,6 +7,7 @@ import {
   normalizePairingCode,
 } from "@/lib/device/auth";
 import { checkScreenCapacity } from "@/lib/db/quotas";
+import { syncClientAdPlaylist } from "@/lib/media/client-ads";
 
 /**
  * Unauthenticated pairing exchange.
@@ -205,6 +206,11 @@ export async function POST(request: NextRequest) {
         { status: 500 }
       );
     }
+
+    // Give the freshly paired screen the organization's ad loop immediately.
+    await syncClientAdPlaylist(deviceRecord.org_id, {
+      deviceIds: [deviceRecord.id],
+    });
 
     // 6. Return org config + non-secret PIN metadata.
     const [settingsRes, pinRes] = await Promise.all([

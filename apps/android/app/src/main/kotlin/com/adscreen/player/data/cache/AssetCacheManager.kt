@@ -16,9 +16,9 @@ class AssetCacheManager(
         if (!exists()) mkdirs()
     }
 
-    fun getLocalFile(sha256: String?): File? {
-        if (sha256.isNullOrBlank()) return null
-        val file = File(cacheDir, sha256)
+    fun getLocalFile(sha256: String?, mediaId: String? = null): File? {
+        val fileName = cacheFileName(sha256, mediaId) ?: return null
+        val file = File(cacheDir, fileName)
         return if (file.exists() && file.length() > 0) file else null
     }
 
@@ -31,7 +31,7 @@ class AssetCacheManager(
         expectedSha256: String?,
         mediaId: String
     ): File? {
-        val targetName = expectedSha256 ?: "asset_${mediaId}"
+        val targetName = cacheFileName(expectedSha256, mediaId) ?: return null
         val targetFile = File(cacheDir, targetName)
 
         if (targetFile.exists() && targetFile.length() > 0) {
@@ -149,5 +149,22 @@ class AssetCacheManager(
             }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        /**
+         * Manifest rows without a SHA-256 (common for portal uploads) are
+         * cached under `asset_<mediaId>` in both the download and playback
+         * paths. Previously downloads used this fallback while playback looked
+         * up `null`, so nothing was ever considered playable.
+         */
+        fun cacheFileName(sha256: String?, mediaId: String?): String? {
+            val hash = sha256?.trim()
+            if (!hash.isNullOrEmpty()) return hash
+
+            val id = mediaId?.trim()
+            if (id.isNullOrEmpty()) return null
+            return "asset_$id"
+        }
     }
 }

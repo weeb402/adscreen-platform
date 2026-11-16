@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { verifyDeviceToken } from "@/lib/device/auth";
+import { verifyDeviceToken, deviceAuthErrorPayload } from "@/lib/device/auth";
 import { SupabaseStorageProvider } from "@/lib/storage/provider";
 
 export async function POST(request: NextRequest) {
   const auth = await verifyDeviceToken(request);
   if ("error" in auth) {
-    return NextResponse.json({ error: auth.error }, { status: auth.error.status });
+    return NextResponse.json(deviceAuthErrorPayload(auth), {
+      status: auth.error.status,
+    });
   }
 
   const { device } = auth;

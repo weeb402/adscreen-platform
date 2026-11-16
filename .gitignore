@@ -60,3 +60,8 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 *.log
+
+# Android release signing (committed intentionally so CI can sign APKs that install over the previous build)
+!apps/android/keystore/
+!apps/android/keystore/adscreen-release.jks
+!apps/android/keystore/keystore.properties

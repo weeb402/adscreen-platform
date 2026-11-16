@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { verifyDeviceToken } from "@/lib/device/auth";
+import { verifyDeviceToken, deviceAuthErrorPayload } from "@/lib/device/auth";
 import { defaultStorageProvider } from "@/lib/storage/provider";
+import {
+  buildClientAdManifestItems,
+  syncClientAdPlaylist,
+} from "@/lib/media/client-ads";
 
 type ManifestItem = {
   id?: string;
@@ -76,7 +80,9 @@ function normalizeManifest(manifest: Manifest): Manifest {
 export async function GET(request: NextRequest) {
   const auth = await verifyDeviceToken(request);
   if ("error" in auth) {
-    return NextResponse.json({ error: auth.error }, { status: auth.error.status });
+    return NextResponse.json(deviceAuthErrorPayload(auth), {
+      status: auth.error.status,
+    });
   }
 
   const { device } = auth;
@@ -99,7 +105,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const manifest = normalizeManifest(rawManifest as Manifest);
+  let manifest = normalizeManifest(rawManifest as Manifest);
 
   if (manifest.error) {
     const code = manifest.error.code || "MANIFEST_ERROR";
@@ -110,6 +116,36 @@ export async function GET(request: NextRequest) {
           ? 403
           : 400;
     return NextResponse.json({ error: manifest.error }, { status });
+  }
+
+  // Self-healing sync: a paired screen that is meant to play must never sit on
+  // an empty playlist while the organization has active ads. Repair the
+  // organization loop/fallback assignment, then retry the resolver.
+  if (!manifest.paused && (!manifest.items || manifest.items.length === 0)) {
+    await syncClientAdPlaylist(device.org_id, { deviceIds: [device.id] });
+
+    const { data: retriedManifest } = await supabase.rpc("resolve_device_manifest", {
+      p_device_id: device.id,
+    });
+
+    if (retriedManifest) {
+      const retried = normalizeManifest(retriedManifest as Manifest);
+      if (!retried.error && (retried.items?.length || 0) > 0) {
+        manifest = retried;
+      }
+    }
+
+    // Last resort: build the canonical contract directly from media_assets.
+    if (!manifest.items || manifest.items.length === 0) {
+      const fallbackItems = await buildClientAdManifestItems(device.org_id);
+      if (fallbackItems.length > 0) {
+        manifest = {
+          ...manifest,
+          items: fallbackItems as ManifestItem[],
+          status: manifest.status,
+        };
+      }
+    }
   }
 
   // Belt-and-braces tenancy check: the resolver is service-definer, so make
@@ -137,11 +173,16 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // Replace private storage paths with short-lived signed URLs so ExoPlayer
-  // can actually download the media.
+  // Replace private storage paths with stable public HTTPS URLs (falling back
+  // to a short-lived signed URL if the bucket is not publicly readable).
   const items = await Promise.all(
     (manifest.items || []).map(async (item) => {
       if (!item.storage_path) return item;
+
+      const publicUrl = defaultStorageProvider.getPublicDownloadUrl(item.storage_path);
+      if (publicUrl) {
+        return { ...item, url: publicUrl };
+      }
 
       try {
         const signedUrl = await defaultStorageProvider.getSignedDownloadUrl(

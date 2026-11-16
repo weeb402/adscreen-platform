@@ -8,6 +8,7 @@ export interface StorageUploadResult {
 export interface StorageProvider {
   createSignedUploadUrl(orgId: string, filename: string): Promise<StorageUploadResult>;
   getSignedDownloadUrl(path: string, expiresInSeconds?: number): Promise<string>;
+  getPublicDownloadUrl(path: string): string | null;
   deleteFile(path: string): Promise<void>;
 }
 
@@ -45,6 +46,22 @@ export class SupabaseStorageProvider implements StorageProvider {
     }
 
     return data.signedUrl;
+  }
+
+  /**
+   * Returns a stable, non-expiring HTTPS URL for the public media bucket.
+   * Android players persist media URLs with their cached manifest, so a URL
+   * that never expires is preferable to a short-lived signed link.
+   */
+  getPublicDownloadUrl(path: string): string | null {
+    const baseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim().replace(/\/+$/, "");
+    if (!baseUrl || !path) return null;
+    const encodedPath = path
+      .split("/")
+      .filter((segment) => segment.length > 0)
+      .map((segment) => encodeURIComponent(segment))
+      .join("/");
+    return `${baseUrl}/storage/v1/object/public/${this.bucketName}/${encodedPath}`;
   }
 
   async deleteFile(path: string): Promise<void> {

@@ -224,6 +224,10 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME,
         return null
     }
 
+    fun clearCachedManifest() {
+        writableDatabase.delete("manifest_cache", null, null)
+    }
+
     companion object {
         private const val DATABASE_NAME = "adscreen_player.db"
         private const val DATABASE_VERSION = 1
