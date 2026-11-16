@@ -1,10 +1,10 @@
 {
-  "version": "1.1.0",
-  "versionCode": 2,
+  "version": "1.2.0",
+  "versionCode": 3,
   "android": {
     "fileName": "adscreen-player-latest.apk",
-    "sizeBytes": 14505080,
-    "sha256": "4d0bc4cd3de8ea6de9b7a83da146a59f84711cae3a4c4ebf96ecbb6f4317ab67",
+    "sizeBytes": 14521988,
+    "sha256": "0740f6448c72105efb89c4b499373b61e304bd3f1100dbfd11f8cec4e70249ba",
     "minOs": "Android 7.0+",
     "downloadUrl": "https://dtokpxjcrcyrwzisrvva.supabase.co/storage/v1/object/public/releases/adscreen-player-latest.apk"
   },
@@ -17,5 +17,5 @@
     "minOs": "Windows 10 / 11 (64-bit)",
     "downloadUrl": "/downloads/AdScreen-Windows-Player.zip"
   },
-  "releasedAt": "2026-11-14T12:26:03.290Z"
+  "releasedAt": "2026-11-16T09:55:00.000Z"
 }

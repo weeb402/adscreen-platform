@@ -47,11 +47,17 @@ const highlights = [
   },
 ];
 
+const releaseNotes = [
+  "In-app updates: the player checks for a new APK on launch and every 15 minutes, then downloads and installs it with an Update Now prompt.",
+  "Reliable ad sync: the Client Ads Loop now rebuilds itself from the media library, so paired screens start playing as soon as an ad is uploaded.",
+  "Instant unpair: a new Unpair button on every screen card frees the screen slot immediately and returns the standee to pairing.",
+];
+
 const setupSteps = [
   {
     icon: ShieldCheck,
     title: "Allow unknown sources",
-    body: "On the Android standee, open Settings → Security and allow installs from your browser or file manager.",
+    body: "On the Android standee, open Settings → Security and allow installs from your browser or file manager (plus AdScreen Player, so in-app updates can install).",
   },
   {
     icon: Download,
@@ -176,6 +182,20 @@ export default function DownloadPage() {
               </article>
             ))}
           </div>
+        </section>
+
+        <section className="mt-8 rounded-3xl border border-white/10 bg-gradient-to-br from-[#160507] via-[#0B1020] to-[#0B1020] p-6 sm:p-8">
+          <h2 className="font-headline text-2xl font-black uppercase tracking-tight text-white">
+            What&apos;s new in v{ANDROID_APP_VERSION}
+          </h2>
+          <ul className="mt-5 space-y-3">
+            {releaseNotes.map((note) => (
+              <li key={note} className="flex items-start gap-2.5 text-sm leading-relaxed text-slate-300">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                {note}
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section className="mt-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
