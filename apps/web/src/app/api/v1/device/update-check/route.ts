@@ -8,6 +8,16 @@ type UpdateRequest = {
   app_version?: string;
 };
 
+const PUBLISHED_ANDROID_RELEASE = {
+  version_code: 6,
+  version_name: "1.3.0",
+  download_url: "https://adscreen-web.vercel.app/downloads/adscreen-player-latest.apk",
+  sha256_checksum: "d7c6ae46e4bf8d4d73823f90d57cb228cb7833f5f63931da31f09dd8da138667",
+  size_bytes: 3842588,
+  mandatory: false,
+  published_at: "2026-11-17T00:00:00.000Z",
+} as const;
+
 function parseVersionCode(value: unknown) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
@@ -30,10 +40,47 @@ async function checkForUpdate(platformInput: unknown, versionInput: unknown) {
     .maybeSingle();
 
   if (error) {
-    return { error: error.message };
+    // Fallback to the published signed Android release if DB is unavailable.
+    if (platform === "android" && PUBLISHED_ANDROID_RELEASE.version_code > currentVersionCode) {
+      return {
+        update_available: true,
+        platform,
+        current_version_code: currentVersionCode,
+        release: {
+          version_code: PUBLISHED_ANDROID_RELEASE.version_code,
+          version_name: PUBLISHED_ANDROID_RELEASE.version_name,
+          download_url: PUBLISHED_ANDROID_RELEASE.download_url,
+          sha256_checksum: PUBLISHED_ANDROID_RELEASE.sha256_checksum,
+          size_bytes: PUBLISHED_ANDROID_RELEASE.size_bytes,
+          mandatory: PUBLISHED_ANDROID_RELEASE.mandatory,
+          published_at: PUBLISHED_ANDROID_RELEASE.published_at,
+        },
+      };
+    }
+    return {
+      update_available: false,
+      platform,
+      current_version_code: currentVersionCode,
+    };
   }
 
   if (!release) {
+    if (platform === "android" && PUBLISHED_ANDROID_RELEASE.version_code > currentVersionCode) {
+      return {
+        update_available: true,
+        platform,
+        current_version_code: currentVersionCode,
+        release: {
+          version_code: PUBLISHED_ANDROID_RELEASE.version_code,
+          version_name: PUBLISHED_ANDROID_RELEASE.version_name,
+          download_url: PUBLISHED_ANDROID_RELEASE.download_url,
+          sha256_checksum: PUBLISHED_ANDROID_RELEASE.sha256_checksum,
+          size_bytes: PUBLISHED_ANDROID_RELEASE.size_bytes,
+          mandatory: PUBLISHED_ANDROID_RELEASE.mandatory,
+          published_at: PUBLISHED_ANDROID_RELEASE.published_at,
+        },
+      };
+    }
     return {
       update_available: false,
       platform,

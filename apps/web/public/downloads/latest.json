@@ -1,21 +1,21 @@
 {
-  "version": "1.2.2",
-  "versionCode": 5,
-  "android": {
-    "fileName": "adscreen-player-latest.apk",
-    "sizeBytes": 14522568,
-    "sha256": "d94e73f6290d35669f7fc8cbaad92c65dabf4507c62e3bffc78af1d36d691ad5",
-    "minOs": "Android 7.0+",
-    "downloadUrl": "https://dtokpxjcrcyrwzisrvva.supabase.co/storage/v1/object/public/releases/adscreen-player-latest.apk"
-  },
-  "windows": {
-    "fileName": "AdScreen-Windows-Player.zip",
-    "executableName": "AdScreen-Player.exe",
-    "sizeBytes": 128866971,
-    "sizeFormatted": "122.9 MB",
-    "sha256": "0d7f66609daa6496134445fe234a74b3bf9addf7221b7b86a3567ee73515fa67",
-    "minOs": "Windows 10 / 11 (64-bit)",
-    "downloadUrl": "/downloads/AdScreen-Windows-Player.zip"
-  },
-  "releasedAt": "2026-11-16T00:00:00.000Z"
+    "releasedAt":  "2026-11-16T19:52:40.000Z",
+    "versionCode":  6,
+    "version":  "1.3.0",
+    "android":  {
+                    "sizeBytes":  3842588,
+                    "sha256":  "d7c6ae46e4bf8d4d73823f90d57cb228cb7833f5f63931da31f09dd8da138667",
+                    "downloadUrl":  "https://adscreen-web.vercel.app/downloads/adscreen-player-latest.apk",
+                    "fileName":  "adscreen-player-latest.apk",
+                    "minOs":  "Android 7.0+"
+                },
+    "windows":  {
+                    "fileName":  "AdScreen-Windows-Player.zip",
+                    "executableName":  "AdScreen-Player.exe",
+                    "sizeBytes":  128866971,
+                    "sizeFormatted":  "122.9 MB",
+                    "sha256":  "0d7f66609daa6496134445fe234a74b3bf9addf7221b7b86a3567ee73515fa67",
+                    "minOs":  "Windows 10 / 11 (64-bit)",
+                    "downloadUrl":  "/downloads/AdScreen-Windows-Player.zip"
+                }
 }
