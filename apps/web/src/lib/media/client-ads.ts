@@ -40,6 +40,101 @@ export type ScreenPlaylistSummary = {
   playlistStartedAt: string | null;
 };
 
+export type TickerSpeed = "slow" | "normal" | "fast";
+
+export type TickerConfig = {
+  enabled: boolean;
+  text: string;
+  bg_color: string;
+  text_color: string;
+  speed: TickerSpeed;
+};
+
+export const DEFAULT_TICKER_CONFIG: TickerConfig = {
+  enabled: false,
+  text: "",
+  bg_color: "#0F172A",
+  text_color: "#FFFFFF",
+  speed: "normal",
+};
+
+const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+export function normalizeTickerColor(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const v = value.trim();
+  if (!HEX_COLOR_RE.test(v)) return fallback;
+  if (v.length === 4) {
+    const r = v[1];
+    const g = v[2];
+    const b = v[3];
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  return v.toUpperCase();
+}
+
+export function normalizeTickerSpeed(value: unknown): TickerSpeed {
+  return value === "slow" || value === "fast" || value === "normal" ? value : "normal";
+}
+
+export function getTickerFromHardwareInfo(
+  hardwareInfo: unknown,
+  defaults: TickerConfig = DEFAULT_TICKER_CONFIG
+): TickerConfig {
+  const hi = (hardwareInfo && typeof hardwareInfo === "object"
+    ? (hardwareInfo as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+
+  const raw = hi.ticker;
+  const t =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : hi;
+
+  const text =
+    typeof t.ticker_text === "string"
+      ? t.ticker_text.slice(0, 300)
+      : typeof t.text === "string"
+        ? t.text.slice(0, 300)
+        : defaults.text;
+
+  const enabled =
+    typeof t.ticker_enabled === "boolean"
+      ? t.ticker_enabled
+      : typeof t.enabled === "boolean"
+        ? t.enabled
+        : defaults.enabled;
+
+  return {
+    enabled,
+    text,
+    bg_color: normalizeTickerColor(
+      t.ticker_bg_color ?? t.bg_color,
+      defaults.bg_color
+    ),
+    text_color: normalizeTickerColor(
+      t.ticker_text_color ?? t.text_color,
+      defaults.text_color
+    ),
+    speed: normalizeTickerSpeed(t.ticker_speed ?? t.speed),
+  };
+}
+
+export function mergeTickerIntoHardwareInfo(
+  hardwareInfo: unknown,
+  ticker: TickerConfig
+): Record<string, unknown> {
+  const hi =
+    hardwareInfo && typeof hardwareInfo === "object"
+      ? { ...(hardwareInfo as Record<string, unknown>) }
+      : {};
+  hi.ticker = ticker;
+  hi.ticker_enabled = ticker.enabled;
+  hi.ticker_text = ticker.text;
+  hi.ticker_bg_color = ticker.bg_color;
+  hi.ticker_text_color = ticker.text_color;
+  hi.ticker_speed = ticker.speed;
+  return hi;
+}
+
 type MediaRow = {
   id: string;
   type: string;

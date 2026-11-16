@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient as createServerUserClient } from "@/lib/supabase/server";
 import { verifyDeviceToken } from "@/lib/device/auth";
 import { defaultStorageProvider } from "@/lib/storage/provider";
-import { getSyncMetaFromHardwareInfo } from "@/lib/media/client-ads";
+import { getSyncMetaFromHardwareInfo, getTickerFromHardwareInfo } from "@/lib/media/client-ads";
 
 export const dynamic = "force-dynamic";
 
@@ -272,6 +272,7 @@ export async function GET(req: NextRequest) {
     }
 
     const syncMeta = getSyncMetaFromHardwareInfo(hardwareInfo);
+    const ticker = getTickerFromHardwareInfo(hardwareInfo);
 
     if (resolvedItems.length === 0) {
       return NextResponse.json({
@@ -284,6 +285,7 @@ export async function GET(req: NextRequest) {
         server_now_ms: Date.now(),
         sync_group_id: syncMeta.syncGroupId,
         playlist_started_at_ms: toEpochMs(syncMeta.playlistStartedAt),
+        ticker,
         message: "Screen connected and waiting for ads.",
       });
     }
@@ -298,6 +300,7 @@ export async function GET(req: NextRequest) {
       server_now_ms: Date.now(),
       sync_group_id: syncMeta.syncGroupId,
       playlist_started_at_ms: toEpochMs(syncMeta.playlistStartedAt),
+      ticker,
     });
   } catch (err: unknown) {
     console.error("Player items API error:", err);

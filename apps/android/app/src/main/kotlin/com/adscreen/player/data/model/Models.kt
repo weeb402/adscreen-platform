@@ -36,6 +36,15 @@ data class ManifestItem(
 )
 
 @Serializable
+data class TickerConfig(
+    @SerialName("enabled") val enabled: Boolean = false,
+    @SerialName("text") val text: String = "",
+    @SerialName("bg_color") val bgColor: String = "#0F172A",
+    @SerialName("text_color") val textColor: String = "#FFFFFF",
+    @SerialName("speed") val speed: String = "normal"
+)
+
+@Serializable
 data class ManifestResponse(
     @SerialName("device_id") val deviceId: String? = null,
     @SerialName("org_id") val orgId: String? = null,
@@ -50,7 +59,8 @@ data class ManifestResponse(
     @SerialName("synced_at") val syncedAt: String? = null,
     @SerialName("server_now_ms") val serverNowMs: Long? = null,
     @SerialName("sync_group_id") val syncGroupId: String? = null,
-    @SerialName("playlist_started_at_ms") val playlistStartedAtMs: Long? = null
+    @SerialName("playlist_started_at_ms") val playlistStartedAtMs: Long? = null,
+    @SerialName("ticker") val ticker: TickerConfig? = null
 )
 
 @Serializable

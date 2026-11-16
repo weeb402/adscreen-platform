@@ -32,33 +32,32 @@ export const metadata: Metadata = {
 const highlights = [
   {
     icon: Monitor,
-    title: "Synchronized screens",
-    body: "Group standees so every screen starts each ad at the same server-aligned moment — perfect for side-by-side walls and multi-window displays.",
+    title: "Live ticker bar",
+    body: "Show a smooth scrolling announcement bar at the bottom of any standee with custom text, colors, speed, and instant client portal updates.",
   },
   {
     icon: Power,
     title: "Auto-start on power",
-    body: "The player launches itself as soon as the standee boots — no one needs to tap an icon after a power cut.",
+    body: "The player launches itself as soon as the standee boots so screens recover automatically after a power cut or reboot.",
   },
   {
     icon: WifiOff,
     title: "Offline media cache",
-    body: "Every active video and image is downloaded to the device and played locally, so the playlist keeps looping without Wi-Fi.",
+    body: "Active videos, images, and ticker settings are cached locally so playback and announcements continue without Wi-Fi.",
   },
   {
     icon: Maximize,
     title: "Kiosk full-screen lock",
-    body: "The display never sleeps, and the status bar plus Back / Home / Recents buttons stay hidden.",
+    body: "The display stays awake in full-screen kiosk mode while ads and the ticker run without interrupting playback.",
   },
 ];
 
 const releaseNotes = [
-  "Zero-touch silent OTA updates for Device Owner devices: verified APKs install in the background on connect with a guaranteed 60-minute retry, then the player relaunches automatically.",
-  "APK security hardening: R8/shrunk release builds, HTTPS-only traffic, no backups, and encrypted device credentials that migrate safely from v1.2.2.",
-  "Device Owner kiosk lockdown: lock task restrictions, USB file transfer and safe boot disabled, a hidden top-left admin exit gesture with PIN, and a crash watchdog auto-restart.",
-  "Web and API hardening: strict security headers, upload MIME/extension/size validation, and pairing attempt rate limiting to protect the platform.",
+  "New Live Scrolling Ticker Bar: enable per-screen announcements from /client with custom text, color presets, speed, and Selected/All screen targeting.",
+  "Ticker settings sync to devices in real time and are cached offline in the Android player so messages keep showing without network access.",
+  "Smooth bottom marquee overlay (~54dp) renders alongside video and image playback without interrupting the TextureView media loop.",
+  "Includes the v1.3.0 secure OTA, Device Owner kiosk, and platform hardening foundation for reliable standee operation.",
 ];
-
 const setupSteps = [
   {
     icon: ShieldCheck,

@@ -9,11 +9,11 @@ type UpdateRequest = {
 };
 
 const PUBLISHED_ANDROID_RELEASE = {
-  version_code: 6,
-  version_name: "1.3.0",
+  version_code: 7,
+  version_name: "1.3.1",
   download_url: "https://adscreen-web.vercel.app/downloads/adscreen-player-latest.apk",
-  sha256_checksum: "d7c6ae46e4bf8d4d73823f90d57cb228cb7833f5f63931da31f09dd8da138667",
-  size_bytes: 3842588,
+  sha256_checksum: "PENDING_RELEASE_SHA256",
+  size_bytes: 0,
   mandatory: false,
   published_at: "2026-11-17T00:00:00.000Z",
 } as const;

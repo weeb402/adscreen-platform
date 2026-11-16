@@ -1,4 +1,4 @@
-package com.adscreen.player.player
+﻿package com.adscreen.player.player
 
 import android.annotation.SuppressLint
 import android.app.AlarmManager
@@ -72,6 +72,15 @@ import com.adscreen.player.data.model.EventsBatchRequest
 import com.adscreen.player.data.model.HeartbeatRequest
 import com.adscreen.player.data.model.ManifestItem
 import com.adscreen.player.data.model.ManifestResponse
+import com.adscreen.player.data.model.TickerConfig
+import kotlinx.coroutines.isActive
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import com.adscreen.player.kiosk.KioskManager
 import com.adscreen.player.ui.pairing.PairingScreen
 import com.adscreen.player.ui.pin.PinExitDialog
@@ -110,6 +119,7 @@ class PlayerActivity : ComponentActivity() {
     private val currentItemIndex = mutableIntStateOf(0)
     private val isKioskActiveState = mutableStateOf(false)
     private val isPausedState = mutableStateOf(false)
+    private val tickerState = mutableStateOf(TickerConfig())
 
     // Sync alignment state (v1.2.2)
     private var serverClockOffsetMs: Long = 0L
@@ -160,6 +170,7 @@ class PlayerActivity : ComponentActivity() {
         appUpdateManager = AppUpdateManager(cacheDir, okHttpClient)
 
         kioskManager.recordAppStart()
+        tickerState.value = loadCachedTicker()
         isEnrolledState.value = keyStoreManager.isEnrolled()
 
         if (isEnrolledState.value) {
@@ -195,22 +206,40 @@ class PlayerActivity : ComponentActivity() {
                         val updateErrorMessage by remember { updateError }
                         val currentItem = playlist.getOrNull(currentIndex)
                         val startOffsetMs by remember { currentItemStartOffsetMs }
+                        val ticker by remember { tickerState }
+                        val showTicker = ticker.enabled && ticker.text.trim().isNotEmpty()
 
                         Box(modifier = Modifier.fillMaxSize()) {
-                            if (currentItem != null) {
-                                key(currentItem.id, currentIndex, startOffsetMs) {
-                                    PlayerItemView(
-                                        item = currentItem,
-                                        cacheManager = cacheManager,
-                                        isPaused = isPaused,
-                                        startOffsetMs = startOffsetMs,
-                                        onItemFinished = {
-                                            advanceNextItem()
-                                        }
-                                    )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = if (showTicker) 54.dp else 0.dp)
+                            ) {
+                                if (currentItem != null) {
+                                    key(currentItem.id, currentIndex, startOffsetMs) {
+                                        PlayerItemView(
+                                            item = currentItem,
+                                            cacheManager = cacheManager,
+                                            isPaused = isPaused,
+                                            startOffsetMs = startOffsetMs,
+                                            onItemFinished = {
+                                                advanceNextItem()
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    ReadyWaitingScreen()
                                 }
-                            } else {
-                                ReadyWaitingScreen()
+                            }
+
+                            if (showTicker) {
+                                TickerBar(
+                                    config = ticker,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                )
                             }
 
                             // Hidden admin exit gesture: 5 rapid taps in the top-left corner within 3 seconds
@@ -322,9 +351,12 @@ class PlayerActivity : ComponentActivity() {
                 activePlaylist.clear()
                 activePlaylist.addAll(playableItems(manifest))
                 isPausedState.value = manifest.paused
+                updateTickerFromManifest(manifest)
             } catch (e: Exception) {
                 // Ignore parse error on stale cache
             }
+        } else {
+            tickerState.value = loadCachedTicker()
         }
 
         // 2. Fetch fresh manifest & sync
@@ -347,8 +379,8 @@ class PlayerActivity : ComponentActivity() {
 
     /**
      * Keeps only manifest entries that can be played from this device. Videos
-     * and images must already exist in the local media cache — they are never
-     * streamed — so playback keeps looping with no network. Websites still
+     * and images must already exist in the local media cache â€” they are never
+     * streamed â€” so playback keeps looping with no network. Websites still
      * require a live URL. When a paired screen has no assigned ads the playlist
      * is empty and the neutral Ready / Waiting for Content screen is shown.
      */
@@ -372,6 +404,25 @@ class PlayerActivity : ComponentActivity() {
             if (item.type != "video" && item.type != "image") return@mapNotNull null
             item.sha256?.takeIf { it.isNotBlank() } ?: "asset_${item.mediaId}"
         }.toSet()
+
+    private fun loadCachedTicker(): TickerConfig {
+        val raw = keyStoreManager.getTickerConfig() ?: return TickerConfig()
+        return try {
+            json.decodeFromString<TickerConfig>(raw)
+        } catch (_: Exception) {
+            TickerConfig()
+        }
+    }
+
+    private fun updateTickerFromManifest(manifest: ManifestResponse) {
+        val ticker = manifest.ticker ?: loadCachedTicker()
+        tickerState.value = ticker
+        try {
+            keyStoreManager.saveTickerConfig(json.encodeToString(ticker))
+        } catch (_: Exception) {
+            // best effort
+        }
+    }
 
     private fun startUpdateCheckLoop() {
         if (updateCheckJob?.isActive == true) return
@@ -689,6 +740,7 @@ class PlayerActivity : ComponentActivity() {
                         activePlaylist.addAll(playable)
                         applySyncAlignment(manifest, playable)
                         isPausedState.value = manifest.paused
+                        updateTickerFromManifest(manifest)
 
                         // Respect remote kiosk lock state from the client portal.
                         if (manifest.kioskDesired) {
@@ -1200,7 +1252,7 @@ fun UpdateAvailableDialog(
                         )
                     }
                     Text(
-                        text = "Downloading update… $progress%",
+                        text = "Downloading updateâ€¦ $progress%",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFDE047)
@@ -1229,7 +1281,7 @@ fun UpdateAvailableDialog(
                 )
             ) {
                 Text(
-                    text = if (isDownloading) "Downloading…" else "Update Now",
+                    text = if (isDownloading) "Downloadingâ€¦" else "Update Now",
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -1291,3 +1343,92 @@ fun ReadyWaitingScreen() {
         )
     }
 }
+
+@Composable
+fun TickerBar(config: TickerConfig, modifier: Modifier = Modifier) {
+    val bg = remember(config.bgColor) { parseHexColorSafe(config.bgColor, Color(0xFF0F172A)) }
+    val fg = remember(config.textColor) { parseHexColorSafe(config.textColor, Color.White) }
+    val speedPxPerSec = when (config.speed) {
+        "slow" -> 45f
+        "fast" -> 140f
+        else -> 85f
+    }
+    val density = LocalDensity.current
+    val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    val scrollState = rememberScrollState()
+    val spacerPx = screenWidthPx.toInt().coerceAtLeast(200)
+    val spacerDp = with(density) { spacerPx.toDp() }
+
+    LaunchedEffect(config.text, config.speed, config.enabled) {
+        scrollState.scrollTo(0)
+        if (!config.enabled || config.text.trim().isEmpty()) return@LaunchedEffect
+        while (isActive) {
+            delay(16L)
+            val max = scrollState.maxValue
+            if (max <= 0) continue
+            val delta = speedPxPerSec / 60f
+            val next = scrollState.value + delta.toInt().coerceAtLeast(1)
+            if (next >= max) {
+                scrollState.scrollTo(0)
+            } else {
+                scrollState.scrollTo(next)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .background(bg)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .horizontalScroll(scrollState, enabled = false),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = config.text,
+                color = fg,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Visible
+            )
+            Box(modifier = Modifier.width(spacerDp))
+            Text(
+                text = config.text,
+                color = fg,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Visible
+            )
+            Box(modifier = Modifier.width(spacerDp))
+        }
+    }
+}
+
+private fun parseHexColorSafe(value: String, fallback: Color): Color {
+    return try {
+        val v = value.trim().removePrefix("#")
+        val argb = when (v.length) {
+            3 -> {
+                val r = v[0].toString().repeat(2)
+                val g = v[1].toString().repeat(2)
+                val b = v[2].toString().repeat(2)
+                (0xFF000000 or r.toLong(16).shl(16) or g.toLong(16).shl(8) or b.toLong(16)).toInt()
+            }
+            6 -> (0xFF000000 or v.toLong(16)).toInt()
+            8 -> v.toLong(16).toInt()
+            else -> return fallback
+        }
+        Color(argb)
+    } catch (_: Exception) {
+        fallback
+    }
+}
+

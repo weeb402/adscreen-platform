@@ -205,6 +205,18 @@ class KeyStoreManager(context: Context) {
 
     fun isEnrolled(): Boolean = !getDeviceId().isNullOrBlank() && !getDeviceSecret().isNullOrBlank()
 
+    fun saveTickerConfig(json: String?) {
+        val editor = prefs.edit()
+        if (json.isNullOrBlank()) {
+            editor.remove(KEY_TICKER_CONFIG)
+        } else {
+            editor.putString(KEY_TICKER_CONFIG, json)
+        }
+        editor.apply()
+    }
+
+    fun getTickerConfig(): String? = prefs.getString(KEY_TICKER_CONFIG, null)
+
     fun clearCredentials() {
         prefs.edit().clear().apply()
     }
@@ -222,5 +234,6 @@ class KeyStoreManager(context: Context) {
         private const val KEY_RECOVERY_KEY = "enc_rec_key"
         private const val KEY_SERVER_URL = "plain_server_url"
         private const val KEY_MIGRATED = "credentials_migrated"
+        private const val KEY_TICKER_CONFIG = "ticker_config_json"
     }
 }

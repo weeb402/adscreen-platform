@@ -211,6 +211,14 @@ export function ClientPortalDashboard({
   const [billingLoading, setBillingLoading] = useState<string | null>(null);
   const [unpairingId, setUnpairingId] = useState<string | null>(null);
 
+  const [tickerEnabled, setTickerEnabled] = useState(false);
+  const [tickerText, setTickerText] = useState("");
+  const [tickerBgColor, setTickerBgColor] = useState("#0F172A");
+  const [tickerTextColor, setTickerTextColor] = useState("#FFFFFF");
+  const [tickerSpeed, setTickerSpeed] = useState<"slow" | "normal" | "fast">("normal");
+  const [tickerTarget, setTickerTarget] = useState<"selected" | "all">("selected");
+  const [tickerSaving, setTickerSaving] = useState(false);
+
   // Sync server-refreshed screen status (online/offline, state) into local state
   // after each 10s poll without losing the client's in-progress selections.
   useEffect(() => {
@@ -676,6 +684,39 @@ export function ClientPortalDashboard({
     }
   };
 
+  const handleSaveTicker = async () => {
+    const text = tickerText.slice(0, 300);
+    if (tickerTarget === "selected" && selectedScreenIds.length === 0) {
+      showToast("Please select at least 1 screen.");
+      return;
+    }
+    setTickerSaving(true);
+    try {
+      const res = await fetch("/api/client/ticker", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target: tickerTarget,
+          screenIds: tickerTarget === "selected" ? selectedScreenIds : undefined,
+          ticker_enabled: tickerEnabled,
+          ticker_text: text,
+          ticker_bg_color: tickerBgColor,
+          ticker_text_color: tickerTextColor,
+          ticker_speed: tickerSpeed,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error((data as { error?: string }).error || "Failed to update ticker.");
+      }
+      const updated = (data as { updated?: number }).updated ?? 0;
+      showToast(`Ticker updated on ${updated} screen(s).`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Failed to update ticker.");
+    } finally {
+      setTickerSaving(false);
+    }
+  };
   const selectedCount = selectedScreenIds.length;
 
   const summaryPill = (screenId: string) => {
@@ -1171,6 +1212,143 @@ export function ClientPortalDashboard({
           )}
         </section>
 
+        {/* LIVE SCROLLING TICKER BAR */}
+        <section className="bg-neutral-900/90 border border-neutral-800 rounded-3xl p-6 sm:p-8 shadow-sm">
+          <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="font-headline font-black text-xl uppercase tracking-tight text-white flex items-center gap-2.5">
+                <span className="inline-flex w-5 h-5 items-center justify-center rounded bg-red-500/20 text-red-400 text-[10px] font-black">T</span>
+                <span>Live Scrolling Ticker Bar</span>
+              </h2>
+              <p className="text-xs text-neutral-400 mt-1">
+                Show a scrolling announcement bar at the bottom of selected standee screens. Use <span className="font-mono">•</span> separators for multiple messages.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTickerEnabled((v) => !v)}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold border transition cursor-pointer ${
+                tickerEnabled
+                  ? "bg-green-500/15 text-green-300 border-green-600/40"
+                  : "bg-neutral-800 text-neutral-300 border-neutral-700"
+              }`}
+            >
+              <span className={`w-2 h-2 rounded-full ${tickerEnabled ? "bg-green-400" : "bg-neutral-500"}`} />
+              {tickerEnabled ? "Enabled" : "Disabled"}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Announcement text</label>
+                <textarea
+                  value={tickerText}
+                  onChange={(e) => setTickerText(e.target.value.slice(0, 300))}
+                  rows={4}
+                  placeholder="Welcome to AdScreen • Today&apos;s offers available now • Visit the front desk for details"
+                  className="w-full rounded-2xl bg-neutral-950 border border-neutral-800 px-4 py-3 text-sm text-white placeholder:text-neutral-600 focus:outline-none focus:ring-2 focus:ring-red-600/40"
+                />
+                <div className="mt-1 text-[11px] text-neutral-500 flex items-center justify-between">
+                  <span>Supports <span className="font-mono text-neutral-300">•</span> separators. Max 300 characters.</span>
+                  <span className={tickerText.length >= 300 ? "text-amber-400" : ""}>{tickerText.length}/300</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-2">Target</label>
+                <div className="inline-flex rounded-2xl border border-neutral-800 bg-neutral-950 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setTickerTarget("selected")}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${tickerTarget === "selected" ? "bg-red-600 text-white" : "text-neutral-300 hover:text-white"}`}
+                  >
+                    Selected Screens ({selectedCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTickerTarget("all")}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${tickerTarget === "all" ? "bg-red-600 text-white" : "text-neutral-300 hover:text-white"}`}
+                  >
+                    All Screens ({screens.length})
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-2">Color presets</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { label: "Dark Slate", bg: "#0F172A", fg: "#FFFFFF" },
+                    { label: "Crimson Red", bg: "#991B1B", fg: "#FFFFFF" },
+                    { label: "Gold / Black", bg: "#F59E0B", fg: "#111827" },
+                    { label: "Royal Blue", bg: "#1D4ED8", fg: "#FFFFFF" },
+                  ].map((preset) => {
+                    const active = tickerBgColor.toUpperCase() === preset.bg.toUpperCase() && tickerTextColor.toUpperCase() === preset.fg.toUpperCase();
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => { setTickerBgColor(preset.bg); setTickerTextColor(preset.fg); }}
+                        className={`rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${active ? "border-red-500 ring-1 ring-red-500/40" : "border-neutral-800 hover:border-neutral-700"}`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex h-5 w-5 rounded-md border border-white/10" style={{ backgroundColor: preset.bg }} />
+                          <span className="text-xs font-semibold text-white">{preset.label}</span>
+                        </div>
+                        <div className="mt-1 text-[10px] text-neutral-400 font-mono">{preset.bg} / {preset.fg}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-2">Speed</label>
+                <div className="inline-flex rounded-2xl border border-neutral-800 bg-neutral-950 p-1">
+                  {(["slow", "normal", "fast"] as const).map((speed) => (
+                    <button
+                      key={speed}
+                      type="button"
+                      onClick={() => setTickerSpeed(speed)}
+                      className={`px-4 py-2 rounded-xl text-xs font-bold capitalize transition cursor-pointer ${tickerSpeed === speed ? "bg-red-600 text-white" : "text-neutral-300 hover:text-white"}`}
+                    >
+                      {speed}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-neutral-800 bg-neutral-950 p-3">
+                <div className="text-[11px] text-neutral-400 mb-2">Preview</div>
+                <div className="h-11 rounded-xl overflow-hidden flex items-center px-3" style={{ backgroundColor: tickerBgColor, color: tickerTextColor }}>
+                  <div className="whitespace-nowrap text-sm font-semibold truncate">
+                    {tickerText.trim() || "Your announcement will scroll here..."}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={isSuspended || tickerSaving || (tickerTarget === "selected" && selectedCount === 0)}
+              onClick={handleSaveTicker}
+              className="inline-flex items-center gap-2.5 px-6 py-3 bg-red-600 hover:bg-red-700 text-white rounded-full font-headline font-black text-xs uppercase tracking-wider transition shadow-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {tickerSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+              <span>Save &amp; Update Ticker</span>
+            </button>
+            <span className="text-xs text-neutral-400">
+              {tickerTarget === "selected"
+                ? "Applies to the screens selected in section 1."
+                : "Applies to every screen in this client account."}
+            </span>
+          </div>
+        </section>
         {/* SECTION 3: UPLOAD & MANAGE ADS */}
         <section className="bg-neutral-900/90 border border-neutral-800 rounded-3xl p-6 sm:p-8 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">

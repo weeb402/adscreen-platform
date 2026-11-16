@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyDeviceToken, deviceAuthErrorPayload } from "@/lib/device/auth";
 import { defaultStorageProvider } from "@/lib/storage/provider";
-import { getSyncMetaFromHardwareInfo } from "@/lib/media/client-ads";
+import { getSyncMetaFromHardwareInfo, getTickerFromHardwareInfo } from "@/lib/media/client-ads";
 
 type ManifestItem = {
   id?: string;
@@ -139,9 +139,9 @@ export async function GET(request: NextRequest) {
     .eq("org_id", device.org_id)
     .maybeSingle();
 
-  const syncMeta = getSyncMetaFromHardwareInfo(
-    (deviceRow as { hardware_info?: unknown } | null)?.hardware_info
-  );
+  const deviceHardwareInfo = (deviceRow as { hardware_info?: unknown } | null)?.hardware_info;
+  const syncMeta = getSyncMetaFromHardwareInfo(deviceHardwareInfo);
+  const ticker = getTickerFromHardwareInfo(deviceHardwareInfo);
 
   // Strict per-device assignment: do not inject org-wide fallbacks. If the
   // resolved manifest has no items, the screen should show "Waiting for Content".
@@ -157,6 +157,7 @@ export async function GET(request: NextRequest) {
     kiosk_desired: Boolean(manifest.kiosk_desired),
     sync_group_id: syncMeta.syncGroupId,
     playlist_started_at: syncMeta.playlistStartedAt,
+    ticker,
     items: (manifest.items || []).map((item) => ({
       id: item.id,
       media_id: item.media_id,
@@ -221,6 +222,7 @@ export async function GET(request: NextRequest) {
     server_now_ms: Date.now(),
     sync_group_id: syncMeta.syncGroupId,
     playlist_started_at_ms: toEpochMs(syncMeta.playlistStartedAt),
+    ticker,
   };
 
   await supabase
