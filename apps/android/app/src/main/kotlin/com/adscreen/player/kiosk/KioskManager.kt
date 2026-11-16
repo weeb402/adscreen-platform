@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.UserManager
 import android.view.WindowManager
 import com.adscreen.player.receivers.KioskDeviceAdminReceiver
 
@@ -91,8 +92,7 @@ class KioskManager(private val context: Context) {
         val capability = detectCapability()
         if (capability == KioskCapability.DEVICE_OWNER) {
             try {
-                // Whitelist our package for lock task mode (bypasses system dialog)
-                dpm.setLockTaskPackages(adminComponent, arrayOf(context.packageName))
+                KioskDeviceAdminReceiver.applyDeviceOwnerRestrictions(context)
 
                 // Disable keyguard (lock screen) and status bar / notification shade
                 dpm.setKeyguardDisabled(adminComponent, true)
@@ -109,8 +109,7 @@ class KioskManager(private val context: Context) {
                 activity.startLockTask()
                 return true
             } catch (e: Exception) {
-                // Fall back to standard startLockTask
-                activity.startLockTask()
+                try { activity.startLockTask() } catch (_: Exception) {}
                 return false
             }
         } else {

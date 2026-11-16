@@ -64,7 +64,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: "placeholder-anon-key"
 
   android-ci:
-    name: Android Verification (Unit Tests & AssembleDebug)
+    name: Android Verification (Unit Tests & Signed Release APK)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -88,14 +88,32 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Build Signed Release APK
+        run: ./gradlew assembleRelease
+        env:
+          ADSCREEN_SERVER_URL: https://adscreen-web.vercel.app
+          ADSCREEN_OVERRIDE_PIN: "2580"
 
-      - name: Upload Debug APK Artifact
+      - name: Verify Release APK Certificate
+        run: |
+          APK_PATH=app/build/outputs/apk/release/app-release.apk
+          if [ ! -f "$APK_PATH" ]; then
+            echo "Release APK not found at $APK_PATH"
+            exit 1
+          fi
+          CERT_LINE=$(keytool -printcert -jarfile "$APK_PATH" | grep -i "Certificate fingerprints" -n -m 1 || true)
+          # Print fingerprints and require the expected SHA1 prefix b250d635
+          keytool -printcert -jarfile "$APK_PATH"
+          keytool -printcert -jarfile "$APK_PATH" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' | grep 'sha1:b2:50:d6:35' >/dev/null || {
+            echo "ERROR: Release APK certificate fingerprint does not match expected b250d635..."
+            exit 1
+          }
+
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: adscreen-player-debug-apk
-          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          name: adscreen-player-release-apk
+          path: apps/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
   database-ci:

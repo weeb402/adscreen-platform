@@ -17,12 +17,14 @@ data class AvailableUpdate(
     val versionName: String,
     val downloadUrl: String,
     val sha256: String?,
+    val sizeBytes: Long = 0L,
     val mandatory: Boolean = false
 )
 
 /**
  * Fetches the public update manifest, downloads the APK into
- * cacheDir/updates/, verifies its SHA-256, and installs it with FileProvider.
+ * cacheDir/updates/, verifies its SHA-256 and byte size, and returns the
+ * verified file for installation.
  */
 class AppUpdateManager(
     private val cacheDir: File,
@@ -57,13 +59,15 @@ class AppUpdateManager(
             versionName = latest.version.ifBlank { android.fileName.removeSuffix(".apk") },
             downloadUrl = android.downloadUrl,
             sha256 = android.sha256,
+            sizeBytes = android.sizeBytes,
             mandatory = false
         )
     }
 
     /**
      * Downloads the APK to cacheDir/updates/adscreen-update.apk. The caller is
-     * responsible for running this off the main thread.
+     * responsible for running this off the main thread. Rejects corrupted or
+     * tampered files if size/hash metadata is provided.
      */
     fun download(
         update: AvailableUpdate,
@@ -82,6 +86,11 @@ class AppUpdateManager(
 
             val body = response.body ?: return null
             val totalBytes = body.contentLength()
+            val expectedSize = if (update.sizeBytes > 0) update.sizeBytes else totalBytes
+
+            if (update.sizeBytes > 0 && totalBytes > 0 && totalBytes != update.sizeBytes) {
+                return null
+            }
 
             body.byteStream().use { input ->
                 FileOutputStream(tmp).use { output ->
@@ -91,9 +100,10 @@ class AppUpdateManager(
                     while (input.read(buffer).also { read = it } != -1) {
                         output.write(buffer, 0, read)
                         written += read
-                        if (totalBytes > 0) {
+                        val progressTotal = if (expectedSize > 0) expectedSize else totalBytes
+                        if (progressTotal > 0) {
                             onProgress(
-                                ((written * 100) / totalBytes)
+                                ((written * 100) / progressTotal)
                                     .toInt()
                                     .coerceIn(0, 100)
                             )
@@ -101,6 +111,11 @@ class AppUpdateManager(
                     }
                     output.flush()
                 }
+            }
+
+            if (update.sizeBytes > 0 && tmp.length() != update.sizeBytes) {
+                tmp.delete()
+                return null
             }
 
             if (!update.sha256.isNullOrBlank()) {

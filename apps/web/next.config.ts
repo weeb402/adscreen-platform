@@ -11,7 +11,7 @@ const securityHeaders = [
   },
   {
     key: "X-Frame-Options",
-    value: "SAMEORIGIN",
+    value: "DENY",
   },
   {
     key: "X-Content-Type-Options",
@@ -23,7 +23,8 @@ const securityHeaders = [
   },
   {
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), geolocation=()",
+    value:
+      "camera=(), microphone=(), geolocation=(), usb=(), payment=(), accelerometer=(), gyroscope=(), magnetometer=(), fullscreen=(self)",
   },
   {
     key: "Content-Security-Policy",
@@ -34,8 +35,11 @@ const securityHeaders = [
       "img-src 'self' blob: data: https:",
       "media-src 'self' blob: https:",
       "frame-src 'self' https://www.instagram.com https://*.instagram.com https:",
-      "connect-src 'self' https: http: ws: wss:",
+      "connect-src 'self' https: wss:",
       "font-src 'self' data: https:",
+      "frame-ancestors 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
     ].join("; "),
   },
 ];

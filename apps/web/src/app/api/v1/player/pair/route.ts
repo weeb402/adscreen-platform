@@ -2,11 +2,21 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hashSha256, normalizePairingCode } from "@/lib/device/crypto";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const ipLimit = checkRateLimit(`player-pair:ip:${ip}`, 20, 10 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        { error: "TOO_MANY_ATTEMPTS", message: "Too many pairing attempts. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(ipLimit.retryAfterSec) } }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const rawPin = typeof body.pin === "string" ? body.pin.trim() : "";
     const normalizedPin = normalizePairingCode(rawPin);
@@ -25,6 +35,18 @@ export async function POST(req: NextRequest) {
             : "Pairing code is required.",
         },
         { status: 400 }
+      );
+    }
+
+    const codeLimit = checkRateLimit(
+      `player-pair:code:${normalizedPin.compact}`,
+      8,
+      10 * 60 * 1000
+    );
+    if (!codeLimit.allowed) {
+      return NextResponse.json(
+        { error: "TOO_MANY_ATTEMPTS", message: "Too many attempts for this pairing code. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(codeLimit.retryAfterSec) } }
       );
     }
 

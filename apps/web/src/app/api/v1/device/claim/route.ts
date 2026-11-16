@@ -7,6 +7,7 @@ import {
   normalizePairingCode,
 } from "@/lib/device/auth";
 import { checkScreenCapacity } from "@/lib/db/quotas";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 
 /**
  * Unauthenticated pairing exchange.
@@ -18,6 +19,20 @@ import { checkScreenCapacity } from "@/lib/db/quotas";
  */
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const ipLimit = checkRateLimit(`pair-claim:ip:${ip}`, 20, 10 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: "Too many pairing attempts. Please try again later.",
+          },
+        },
+        { status: 429, headers: { "Retry-After": String(ipLimit.retryAfterSec) } }
+      );
+    }
+
     const body = await request.json();
     const normalized = normalizePairingCode(
       (body.pairing_code || body.code || "").toString()
@@ -32,6 +47,23 @@ export async function POST(request: NextRequest) {
           },
         },
         { status: 400 }
+      );
+    }
+
+    const codeLimit = checkRateLimit(
+      `pair-claim:code:${normalized.compact}`,
+      8,
+      10 * 60 * 1000
+    );
+    if (!codeLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: "Too many attempts for this pairing code. Please try again later.",
+          },
+        },
+        { status: 429, headers: { "Retry-After": String(codeLimit.retryAfterSec) } }
       );
     }
 

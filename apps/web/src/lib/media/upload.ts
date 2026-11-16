@@ -11,6 +11,7 @@ export const CLIENT_UPLOAD_MIME_TYPES = [
 ] as const;
 
 const CLIENT_UPLOAD_ROLES = new Set(["owner", "admin", "editor"]);
+const CLIENT_UPLOAD_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "mp4"]);
 
 export type ClientUploadContext =
   | {
@@ -131,6 +132,14 @@ export function validateClientUploadMetadata(input: {
     return { ok: false, error: "A valid file name is required." };
   }
 
+  const ext = filename.includes(".") ? filename.split(".").pop()?.toLowerCase() || "" : "";
+  if (!CLIENT_UPLOAD_EXTENSIONS.has(ext)) {
+    return {
+      ok: false,
+      error: "Unsupported file extension. Allowed extensions: .jpg, .jpeg, .png, .webp, .mp4.",
+    };
+  }
+
   if (!Number.isFinite(size) || size <= 0) {
     return { ok: false, error: "The file is empty or its size is invalid." };
   }
@@ -149,6 +158,15 @@ export function validateClientUploadMetadata(input: {
       ok: false,
       error: `Unsupported file format '${contentType || "unknown"}'. Allowed formats: JPG, PNG, WebP, MP4.`,
     };
+  }
+
+  const mimeExtOk =
+    (contentType === "image/jpeg" && (ext === "jpg" || ext === "jpeg")) ||
+    (contentType === "image/png" && ext === "png") ||
+    (contentType === "image/webp" && ext === "webp") ||
+    (contentType === "video/mp4" && ext === "mp4");
+  if (!mimeExtOk) {
+    return { ok: false, error: "File extension does not match the provided MIME type." };
   }
 
   return {

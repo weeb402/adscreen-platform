@@ -53,11 +53,10 @@ const highlights = [
 ];
 
 const releaseNotes = [
-  "Synchronized playback: screens assigned the same content share a server clock and loop position, so each ad begins at the same moment across every standee.",
-  "Per-screen content assignment: choose Same Content on selected screens for a synced group, or Different Content per Screen to give each standee its own playlist.",
-  "Copy from another screen and Save & Play on this screen make it fast to set up multiple displays without overwriting other screens.",
-  "Video black-screen fix: videos render through a TextureView with decoder fallback, so picture and audio stay in sync on commercial signage boards.",
-  "Offline resilience and in-app updates: the player keeps looping cached media without Wi-Fi and can update itself on launch or every 15 minutes.",
+  "Zero-touch silent OTA updates for Device Owner devices: verified APKs install in the background on connect with a guaranteed 60-minute retry, then the player relaunches automatically.",
+  "APK security hardening: R8/shrunk release builds, HTTPS-only traffic, no backups, and encrypted device credentials that migrate safely from v1.2.2.",
+  "Device Owner kiosk lockdown: lock task restrictions, USB file transfer and safe boot disabled, a hidden top-left admin exit gesture with PIN, and a crash watchdog auto-restart.",
+  "Web and API hardening: strict security headers, upload MIME/extension/size validation, and pairing attempt rate limiting to protect the platform.",
 ];
 
 const setupSteps = [

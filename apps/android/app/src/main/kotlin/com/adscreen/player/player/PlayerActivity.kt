@@ -1,12 +1,20 @@
 package com.adscreen.player.player
 
 import android.annotation.SuppressLint
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.os.SystemClock
 import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -17,7 +25,6 @@ import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -39,6 +46,11 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import coil.compose.AsyncImage
 import com.adscreen.player.BuildConfig
 import com.adscreen.player.R
@@ -48,6 +60,8 @@ import com.adscreen.player.core.crypto.PinVerifier
 import com.adscreen.player.core.update.ApkInstaller
 import com.adscreen.player.core.update.AppUpdateManager
 import com.adscreen.player.core.update.AvailableUpdate
+import com.adscreen.player.core.update.SilentApkInstaller
+import com.adscreen.player.core.update.UpdateWorker
 import com.adscreen.player.core.util.nowIso8601
 import com.adscreen.player.data.api.DeviceApiClient
 import com.adscreen.player.data.api.DeviceUnpairedException
@@ -66,6 +80,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -119,12 +135,15 @@ class PlayerActivity : ComponentActivity() {
     private var dismissedUpdateVersionCode = 0
     private var unpairedHandled = false
     private var updateCheckJob: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val silentUpdateInProgress = AtomicBoolean(false)
 
-    // Hidden gesture: 5 corner taps in 3 seconds
-    private val cornerTapTimes = mutableListOf<Long>()
+    // Hidden admin exit gesture: 5 rapid taps in the top-left corner within 3 seconds
+    private val topLeftTapTimes = mutableListOf<Long>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashWatchdog()
 
         // Feature 3: keep the panel awake 24/7 and hide the status/navigation
         // bars so the standee shows nothing but the active ad.
@@ -194,8 +213,8 @@ class PlayerActivity : ComponentActivity() {
                                 ReadyWaitingScreen()
                             }
 
-                            // Hidden Corner Tap Target overlays (4 corners)
-                            CornerTapTarget(Alignment.TopStart)
+                            // Hidden admin exit gesture: 5 rapid taps in the top-left corner within 3 seconds
+                            CornerTapTarget(Alignment.TopStart, enableExitGesture = true)
                             CornerTapTarget(Alignment.TopEnd)
                             CornerTapTarget(Alignment.BottomStart)
                             CornerTapTarget(Alignment.BottomEnd)
@@ -219,7 +238,8 @@ class PlayerActivity : ComponentActivity() {
                             }
 
                             val release = update
-                            if (release != null) {
+                            val deviceOwner = remember { SilentApkInstaller.isDeviceOwner(this@PlayerActivity) }
+                            if (release != null && !deviceOwner) {
                                 UpdateAvailableDialog(
                                     update = release,
                                     isDownloading = downloadingUpdate,
@@ -315,6 +335,8 @@ class PlayerActivity : ComponentActivity() {
 
         // 4. Check for a published APK update and keep checking periodically.
         startUpdateCheckLoop()
+        registerNetworkUpdateTrigger()
+        scheduleHourlyUpdateWorker()
 
         // 5. Mark clean run after 10 seconds of stability
         lifecycleScope.launch {
@@ -357,29 +379,100 @@ class PlayerActivity : ComponentActivity() {
         updateCheckJob = lifecycleScope.launch(Dispatchers.IO) {
             delay(3_000)
             while (isActive) {
-                try {
-                    val latest = appUpdateManager.fetchLatest(keyStoreManager.getServerUrl())
-                    val update = appUpdateManager.resolveUpdate(
-                        latest = latest,
-                        currentVersionCode = BuildConfig.VERSION_CODE
-                    )
-
-                    if (
-                        update != null &&
-                        update.versionCode > dismissedUpdateVersionCode
-                    ) {
-                        withContext(Dispatchers.Main) {
-                            if (availableUpdate.value == null) {
-                                updateError.value = null
-                                availableUpdate.value = update
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    // Offline or manifest unavailable: retry on the next cycle.
-                }
+                checkForUpdates(silentIfDeviceOwner = true)
                 delay(15 * 60 * 1000L)
             }
+        }
+    }
+
+    private fun triggerImmediateUpdateCheck() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            delay(5_000)
+            checkForUpdates(silentIfDeviceOwner = true)
+        }
+    }
+
+    private fun registerNetworkUpdateTrigger() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    triggerImmediateUpdateCheck()
+                }
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    ) {
+                        triggerImmediateUpdateCheck()
+                    }
+                }
+            }
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+            // Best effort; periodic checks and WorkManager still cover updates.
+        }
+    }
+
+    private fun scheduleHourlyUpdateWorker() {
+        try {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val request = PeriodicWorkRequestBuilder<UpdateWorker>(60, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .build()
+            WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
+                UpdateWorker.UNIQUE_WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private suspend fun checkForUpdates(silentIfDeviceOwner: Boolean) {
+        try {
+            val latest = appUpdateManager.fetchLatest(keyStoreManager.getServerUrl()) ?: return
+            val update = appUpdateManager.resolveUpdate(
+                latest = latest,
+                currentVersionCode = BuildConfig.VERSION_CODE
+            ) ?: return
+
+            val deviceOwner = SilentApkInstaller.isDeviceOwner(this)
+            if (silentIfDeviceOwner && deviceOwner) {
+                if (silentUpdateInProgress.getAndSet(true)) return
+                val apkFile = appUpdateManager.download(update) { }
+                if (apkFile == null) {
+                    silentUpdateInProgress.set(false)
+                    return
+                }
+                val started = SilentApkInstaller.installSilently(this, apkFile)
+                if (!started) {
+                    silentUpdateInProgress.set(false)
+                    // Fallback to prompt path if silent session cannot be started
+                    withContext(Dispatchers.Main) {
+                        updateError.value = null
+                        availableUpdate.value = update
+                    }
+                }
+                return
+            }
+
+            if (update.versionCode > dismissedUpdateVersionCode) {
+                withContext(Dispatchers.Main) {
+                    if (availableUpdate.value == null && !updateDownloading.value) {
+                        updateError.value = null
+                        availableUpdate.value = update
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Offline or manifest unavailable: retry on the next cycle.
         }
     }
 
@@ -405,13 +498,55 @@ class PlayerActivity : ComponentActivity() {
                 return@launch
             }
 
-            val installerOpened = ApkInstaller.install(this@PlayerActivity, apkFile)
+            val installerOpened = if (SilentApkInstaller.isDeviceOwner(this@PlayerActivity)) {
+                SilentApkInstaller.installSilently(this@PlayerActivity, apkFile) ||
+                    ApkInstaller.install(this@PlayerActivity, apkFile)
+            } else {
+                ApkInstaller.install(this@PlayerActivity, apkFile)
+            }
             if (installerOpened) {
                 updateProgress.value = 0
                 availableUpdate.value = null
             } else {
                 updateError.value =
                     "Could not open the Android package installer. Allow installs from this app and retry."
+            }
+        }
+    }
+
+    private fun installCrashWatchdog() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                kioskManager.recordAppStart()
+                val restartIntent = Intent(applicationContext, PlayerActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    )
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                val pending = PendingIntent.getActivity(
+                    applicationContext,
+                    9001,
+                    restartIntent,
+                    flags
+                )
+                val alarm = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val triggerAt = System.currentTimeMillis() + 2000L
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+                } else {
+                    @Suppress("DEPRECATION")
+                    alarm.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+                }
+            } catch (_: Exception) {
+            } finally {
+                previous?.uncaughtException(thread, throwable) ?: run {
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
             }
         }
     }
@@ -554,6 +689,16 @@ class PlayerActivity : ComponentActivity() {
                         activePlaylist.addAll(playable)
                         applySyncAlignment(manifest, playable)
                         isPausedState.value = manifest.paused
+
+                        // Respect remote kiosk lock state from the client portal.
+                        if (manifest.kioskDesired) {
+                            if (!kioskManager.isKioskActive()) {
+                                kioskManager.enterKiosk(this@PlayerActivity)
+                            }
+                        } else if (kioskManager.isKioskActive()) {
+                            kioskManager.exitKiosk(this@PlayerActivity)
+                        }
+                        isKioskActiveState.value = kioskManager.isKioskActive()
                     }
                 }
                 is DeviceApiClient.ManifestResult.NotModified -> {
@@ -760,15 +905,15 @@ class PlayerActivity : ComponentActivity() {
         currentItemStartOffsetMs.value = 0L
     }
 
-    private fun onCornerTapped() {
+    private fun onAdminCornerTapped() {
         val now = System.currentTimeMillis()
-        cornerTapTimes.add(now)
-        // Keep only taps within last 3 seconds
-        cornerTapTimes.removeAll { now - it > 3000 }
+        topLeftTapTimes.add(now)
+        topLeftTapTimes.removeAll { now - it > 3000 }
 
-        if (cornerTapTimes.size >= 5) {
-            cornerTapTimes.clear()
+        if (topLeftTapTimes.size >= 5) {
+            topLeftTapTimes.clear()
             showPinDialog.value = true
+            pinError.value = null
         }
     }
 
@@ -802,7 +947,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun BoxScope.CornerTapTarget(alignment: Alignment) {
+    private fun BoxScope.CornerTapTarget(alignment: Alignment, enableExitGesture: Boolean = false) {
         Box(
             modifier = Modifier
                 .align(alignment)
@@ -810,10 +955,21 @@ class PlayerActivity : ComponentActivity() {
                 .background(Color.Transparent)
         ) {
             Button(
-                onClick = { onCornerTapped() },
+                onClick = { if (enableExitGesture) onAdminCornerTapped() },
                 colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
                 modifier = Modifier.fillMaxSize()
             ) {}
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            networkCallback?.let { cm.unregisterNetworkCallback(it) }
+        } catch (_: Exception) {
+        } finally {
+            networkCallback = null
+            super.onDestroy()
         }
     }
 }
