@@ -96,18 +96,42 @@ jobs:
 
       - name: Verify Release APK Certificate
         run: |
+          set -euo pipefail
           APK_PATH=app/build/outputs/apk/release/app-release.apk
           if [ ! -f "$APK_PATH" ]; then
             echo "Release APK not found at $APK_PATH"
             exit 1
           fi
-          CERT_LINE=$(keytool -printcert -jarfile "$APK_PATH" | grep -i "Certificate fingerprints" -n -m 1 || true)
-          # Print fingerprints and require the expected SHA1 prefix b250d635
-          keytool -printcert -jarfile "$APK_PATH"
-          keytool -printcert -jarfile "$APK_PATH" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' | grep 'sha1:b2:50:d6:35' >/dev/null || {
+
+          APKSIGNER=""
+          if [ -n "${ANDROID_HOME:-}" ]; then
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -path "*/apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$APKSIGNER" ] && [ -n "${ANDROID_SDK_ROOT:-}" ]; then
+            APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -path "*/apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+
+          CERT_OK=0
+          if [ -n "$APKSIGNER" ]; then
+            echo "Using apksigner: $APKSIGNER"
+            "$APKSIGNER" verify --print-certs "$APK_PATH" | tee /tmp/apk-certs.txt
+            if tr -d '[:space:]' </tmp/apk-certs.txt | tr '[:upper:]' '[:lower:]' | grep -E 'sha-?1.*b2:?50:?d6:?35|certificate.*sha-?1.*b250d635' >/dev/null; then
+              CERT_OK=1
+            fi
+          else
+            echo "apksigner not found, falling back to jarsigner/keytool"
+            jarsigner -verify -verbose -certs "$APK_PATH" | tail -n 40 || true
+            keytool -printcert -jarfile "$APK_PATH" || true
+            if keytool -printcert -jarfile "$APK_PATH" 2>/dev/null | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' | grep 'sha1:b2:50:d6:35' >/dev/null; then
+              CERT_OK=1
+            fi
+          fi
+
+          if [ "$CERT_OK" -ne 1 ]; then
             echo "ERROR: Release APK certificate fingerprint does not match expected b250d635..."
             exit 1
-          }
+          fi
+          echo "Release APK certificate verified (b250d635...)."
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
