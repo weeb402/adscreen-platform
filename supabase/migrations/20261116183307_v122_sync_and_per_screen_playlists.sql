@@ -1,4 +1,4 @@
-﻿-- v1.2.2: per-screen playlist sync metadata (idempotent)
+-- v1.2.2: per-screen playlist sync metadata (idempotent)
 alter table public.devices
   add column if not exists sync_group_id text,
   add column if not exists playlist_started_at timestamptz;
