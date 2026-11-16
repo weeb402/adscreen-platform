@@ -31,6 +31,11 @@ export const metadata: Metadata = {
 
 const highlights = [
   {
+    icon: Monitor,
+    title: "Synchronized screens",
+    body: "Group standees so every screen starts each ad at the same server-aligned moment — perfect for side-by-side walls and multi-window displays.",
+  },
+  {
     icon: Power,
     title: "Auto-start on power",
     body: "The player launches itself as soon as the standee boots — no one needs to tap an icon after a power cut.",
@@ -48,9 +53,11 @@ const highlights = [
 ];
 
 const releaseNotes = [
-  "Video black-screen fix: videos now render through a TextureView with decoder fallback, so picture and audio stay in sync on commercial signage boards.",
-  "In-app updates: the player checks for a new APK on launch and every 15 minutes, then downloads and installs it with an Update Now prompt.",
-  "Reliable ad sync and instant unpair: the Client Ads Loop rebuilds itself from the media library, and the Unpair button frees a screen slot immediately.",
+  "Synchronized playback: screens assigned the same content share a server clock and loop position, so each ad begins at the same moment across every standee.",
+  "Per-screen content assignment: choose Same Content on selected screens for a synced group, or Different Content per Screen to give each standee its own playlist.",
+  "Copy from another screen and Save & Play on this screen make it fast to set up multiple displays without overwriting other screens.",
+  "Video black-screen fix: videos render through a TextureView with decoder fallback, so picture and audio stay in sync on commercial signage boards.",
+  "Offline resilience and in-app updates: the player keeps looping cached media without Wi-Fi and can update itself on launch or every 15 minutes.",
 ];
 
 const setupSteps = [
@@ -164,7 +171,7 @@ export default function DownloadPage() {
           <h2 className="font-headline text-2xl font-black uppercase tracking-tight text-white">
             New in v{ANDROID_APP_VERSION}
           </h2>
-          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {highlights.map((item) => (
               <article
                 key={item.title}

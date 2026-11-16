@@ -4,7 +4,6 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { checkStorageCapacity } from "@/lib/db/quotas";
 import { logAuditEvent } from "@/lib/db/saas-store";
 import { MEDIA_BUCKET, getClientUploadContext, validateClientUploadMetadata } from "@/lib/media/upload";
-import { syncClientAdPlaylist } from "@/lib/media/client-ads";
 
 export const dynamic = "force-dynamic";
 
@@ -101,10 +100,6 @@ export async function POST(req: NextRequest) {
       mime: metadata.value.contentType,
     },
   });
-
-  // Add the new asset to the Client Ads Loop and assign the loop to every
-  // paired screen so the next manifest poll can play it immediately.
-  await syncClientAdPlaylist(context.orgId);
 
   revalidatePath("/client");
 

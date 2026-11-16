@@ -3,10 +3,7 @@ import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyDeviceToken, deviceAuthErrorPayload } from "@/lib/device/auth";
 import { defaultStorageProvider } from "@/lib/storage/provider";
-import {
-  buildClientAdManifestItems,
-  syncClientAdPlaylist,
-} from "@/lib/media/client-ads";
+import { getSyncMetaFromHardwareInfo } from "@/lib/media/client-ads";
 
 type ManifestItem = {
   id?: string;
@@ -38,14 +35,12 @@ type Manifest = {
   items?: ManifestItem[];
   error?: { code?: string; message?: string };
   status?: string;
+  hardware_info?: unknown;
+  sync_group_id?: string | null;
+  playlist_started_at_ms?: number | null;
+  server_now_ms?: number;
 };
 
-/**
- * Normalizes the resolver output into the canonical Android contract:
- * duration_ms (int), fit_mode ("contain" | "cover"), order_index (int),
- * media_id. This also keeps compatibility with databases still running the
- * previous resolver shape.
- */
 function normalizeManifest(manifest: Manifest): Manifest {
   const items = Array.isArray(manifest.items) ? manifest.items : [];
 
@@ -77,6 +72,12 @@ function normalizeManifest(manifest: Manifest): Manifest {
   };
 }
 
+function toEpochMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 export async function GET(request: NextRequest) {
   const auth = await verifyDeviceToken(request);
   if ("error" in auth) {
@@ -88,10 +89,10 @@ export async function GET(request: NextRequest) {
   const { device } = auth;
   const supabase = createAdminClient();
 
-  // Resolve manifest via the database stored procedure (single source of truth).
-  const { data: rawManifest, error: rpcError } = await supabase.rpc("resolve_device_manifest", {
-    p_device_id: device.id,
-  });
+  const { data: rawManifest, error: rpcError } = await supabase.rpc(
+    "resolve_device_manifest",
+    { p_device_id: device.id }
+  );
 
   if (rpcError || !rawManifest) {
     return NextResponse.json(
@@ -105,7 +106,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  let manifest = normalizeManifest(rawManifest as Manifest);
+  const manifest = normalizeManifest(rawManifest as Manifest);
 
   if (manifest.error) {
     const code = manifest.error.code || "MANIFEST_ERROR";
@@ -118,49 +119,65 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: manifest.error }, { status });
   }
 
-  // Self-healing sync: a paired screen that is meant to play must never sit on
-  // an empty playlist while the organization has active ads. Repair the
-  // organization loop/fallback assignment, then retry the resolver.
-  if (!manifest.paused && (!manifest.items || manifest.items.length === 0)) {
-    await syncClientAdPlaylist(device.org_id, { deviceIds: [device.id] });
-
-    const { data: retriedManifest } = await supabase.rpc("resolve_device_manifest", {
-      p_device_id: device.id,
-    });
-
-    if (retriedManifest) {
-      const retried = normalizeManifest(retriedManifest as Manifest);
-      if (!retried.error && (retried.items?.length || 0) > 0) {
-        manifest = retried;
-      }
-    }
-
-    // Last resort: build the canonical contract directly from media_assets.
-    if (!manifest.items || manifest.items.length === 0) {
-      const fallbackItems = await buildClientAdManifestItems(device.org_id);
-      if (fallbackItems.length > 0) {
-        manifest = {
-          ...manifest,
-          items: fallbackItems as ManifestItem[],
-          status: manifest.status,
-        };
-      }
-    }
-  }
-
-  // Belt-and-braces tenancy check: the resolver is service-definer, so make
-  // sure it resolved the device we authenticated.
   if (manifest.device_id && manifest.device_id !== device.id) {
     return NextResponse.json(
-      { error: { code: "FORBIDDEN", message: "Manifest does not belong to this device" } },
+      {
+        error: {
+          code: "FORBIDDEN",
+          message: "Manifest does not belong to this device",
+        },
+      },
       { status: 403 }
     );
   }
 
-  // Compute a stable ETag *before* signing URLs so signed URL rotation does
-  // not invalidate client-side caching.
-  const stableManifestString = JSON.stringify(manifest);
-  const etag = `"${crypto.createHash("sha1").update(stableManifestString).digest("hex")}"`;
+  // Read sync metadata (stored in hardware_info for schema compatibility).
+  const { data: deviceRow } = await supabase
+    .from("devices")
+    .select("hardware_info")
+    .eq("id", device.id)
+    .eq("org_id", device.org_id)
+    .maybeSingle();
+
+  const syncMeta = getSyncMetaFromHardwareInfo(
+    (deviceRow as { hardware_info?: unknown } | null)?.hardware_info
+  );
+
+  // Strict per-device assignment: do not inject org-wide fallbacks. If the
+  // resolved manifest has no items, the screen should show "Waiting for Content".
+
+  // Stable ETag excludes volatile fields (signed URLs, server clock, sync clock).
+  const stablePayload = {
+    device_id: manifest.device_id,
+    org_id: manifest.org_id,
+    campaign_id: manifest.campaign_id ?? null,
+    playlist_id: manifest.playlist_id ?? null,
+    paused: Boolean(manifest.paused),
+    orientation: manifest.orientation ?? "auto",
+    kiosk_desired: Boolean(manifest.kiosk_desired),
+    sync_group_id: syncMeta.syncGroupId,
+    playlist_started_at: syncMeta.playlistStartedAt,
+    items: (manifest.items || []).map((item) => ({
+      id: item.id,
+      media_id: item.media_id,
+      type: item.type,
+      title: item.title,
+      storage_path: item.storage_path,
+      mime_type: item.mime_type,
+      size_bytes: item.size_bytes,
+      sha256: item.sha256,
+      duration_ms: item.duration_ms,
+      fit_mode: item.fit_mode,
+      order_index: item.order_index,
+      transition: item.transition,
+      url: item.url ?? null,
+      instagram_url: item.instagram_url ?? null,
+    })),
+  };
+  const etag = `"${crypto
+    .createHash("sha1")
+    .update(JSON.stringify(stablePayload))
+    .digest("hex")}"`;
 
   const clientEtag = request.headers.get("if-none-match");
   if (clientEtag && clientEtag === etag) {
@@ -173,8 +190,6 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // Replace private storage paths with stable public HTTPS URLs (falling back
-  // to a short-lived signed URL if the bucket is not publicly readable).
   const items = await Promise.all(
     (manifest.items || []).map(async (item) => {
       if (!item.storage_path) return item;
@@ -200,7 +215,13 @@ export async function GET(request: NextRequest) {
     })
   );
 
-  const responseManifest = { ...manifest, items };
+  const responseManifest = {
+    ...manifest,
+    items,
+    server_now_ms: Date.now(),
+    sync_group_id: syncMeta.syncGroupId,
+    playlist_started_at_ms: toEpochMs(syncMeta.playlistStartedAt),
+  };
 
   await supabase
     .from("devices")

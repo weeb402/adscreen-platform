@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -65,6 +66,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.max
+
+private const val SYNC_DRIFT_TOLERANCE_MS = 400L
 
 class PlayerActivity : ComponentActivity() {
 
@@ -89,6 +94,18 @@ class PlayerActivity : ComponentActivity() {
     private val currentItemIndex = mutableIntStateOf(0)
     private val isKioskActiveState = mutableStateOf(false)
     private val isPausedState = mutableStateOf(false)
+
+    // Sync alignment state (v1.2.2)
+    private var serverClockOffsetMs: Long = 0L
+    private var syncGroupId: String? = null
+    private var playlistStartedAtMs: Long = 0L
+    private val currentItemStartOffsetMs = mutableStateOf(0L) // seek/slot offset for active item when aligned
+
+    private data class AlignedPlayback(
+        val index: Int,
+        val offsetWithinItemMs: Long,
+        val positionInLoopMs: Long
+    )
 
     // PIN modal
     private val showPinDialog = mutableStateOf(false)
@@ -158,17 +175,21 @@ class PlayerActivity : ComponentActivity() {
                         val downloadProgress by remember { updateProgress }
                         val updateErrorMessage by remember { updateError }
                         val currentItem = playlist.getOrNull(currentIndex)
+                        val startOffsetMs by remember { currentItemStartOffsetMs }
 
                         Box(modifier = Modifier.fillMaxSize()) {
                             if (currentItem != null) {
-                                PlayerItemView(
-                                    item = currentItem,
-                                    cacheManager = cacheManager,
-                                    isPaused = isPaused,
-                                    onItemFinished = {
-                                        advanceNextItem()
-                                    }
-                                )
+                                key(currentItem.id, currentIndex, startOffsetMs) {
+                                    PlayerItemView(
+                                        item = currentItem,
+                                        cacheManager = cacheManager,
+                                        isPaused = isPaused,
+                                        startOffsetMs = startOffsetMs,
+                                        onItemFinished = {
+                                            advanceNextItem()
+                                        }
+                                    )
+                                }
                             } else {
                                 ReadyWaitingScreen()
                             }
@@ -404,6 +425,9 @@ class PlayerActivity : ComponentActivity() {
             localDb.clearCachedManifest()
             activePlaylist.clear()
             currentItemIndex.intValue = 0
+            currentItemStartOffsetMs.value = 0L
+            syncGroupId = null
+            playlistStartedAtMs = 0L
             isPausedState.value = true
             availableUpdate.value = null
             updateDownloading.value = false
@@ -421,12 +445,78 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun totalLoopMs(items: List<ManifestItem>): Long =
+        items.sumOf { max(1000L, it.durationMs.toLong()) }
+
+    /** All synced media must already be cached so alignment never waits on the network. */
+    private fun canSyncPlaylist(items: List<ManifestItem>): Boolean =
+        items.isNotEmpty() && items.all { item ->
+            when (item.type) {
+                "video", "image" -> cacheManager.getLocalFile(item.sha256, item.mediaId) != null
+                "website", "instagram" -> !item.url.isNullOrBlank()
+                else -> false
+            }
+        }
+
+    /**
+     * Maps the shared server clock onto the loop timeline and returns which item
+     * should be playing and how far into it. Returns null when this screen is not
+     * part of a synced group or the media is not ready.
+     */
+    private fun computeAlignedPlayback(items: List<ManifestItem>): AlignedPlayback? {
+        if (items.isEmpty()) return null
+        if (syncGroupId == null || playlistStartedAtMs <= 0L) return null
+        if (!canSyncPlaylist(items)) return null
+
+        val total = totalLoopMs(items)
+        if (total <= 0L) return null
+
+        val nowServerMs = SystemClock.elapsedRealtime() + serverClockOffsetMs
+        val elapsed = nowServerMs - playlistStartedAtMs
+        val positionInLoopMs = ((elapsed % total) + total) % total
+
+        var cursor = 0L
+        for ((index, item) in items.withIndex()) {
+            val slot = max(1000L, item.durationMs.toLong())
+            if (positionInLoopMs < cursor + slot || index == items.lastIndex) {
+                return AlignedPlayback(
+                    index = index,
+                    offsetWithinItemMs = (positionInLoopMs - cursor).coerceAtLeast(0L),
+                    positionInLoopMs = positionInLoopMs
+                )
+            }
+            cursor += slot
+        }
+        return AlignedPlayback(0, 0L, positionInLoopMs)
+    }
+
+    private fun applySyncAlignment(manifest: ManifestResponse, playable: List<ManifestItem>) {
+        val serverNow = manifest.serverNowMs
+        if (serverNow != null && serverNow > 0L) {
+            serverClockOffsetMs = serverNow - SystemClock.elapsedRealtime()
+        }
+        syncGroupId = manifest.syncGroupId
+        playlistStartedAtMs = manifest.playlistStartedAtMs ?: 0L
+
+        val aligned = computeAlignedPlayback(playable)
+        if (aligned != null) {
+            currentItemIndex.intValue = aligned.index
+            currentItemStartOffsetMs.value = aligned.offsetWithinItemMs
+        } else {
+            currentItemIndex.intValue = 0
+            currentItemStartOffsetMs.value = 0L
+        }
+    }
+
     private fun syncManifest() {
         lifecycleScope.launch(Dispatchers.IO) {
             val serverUrl = keyStoreManager.getServerUrl()
             val deviceId = keyStoreManager.getDeviceId() ?: return@launch
             val secret = keyStoreManager.getDeviceSecret() ?: return@launch
-            val lastEtag = localDb.getCachedManifest()?.first
+            // Force a full manifest (with server_now_ms) after process start or
+            // reboot so the sync clock offset is never stale.
+            val lastEtag =
+                if (serverClockOffsetMs == 0L) null else localDb.getCachedManifest()?.first
 
             // Sync PIN policy
             val pinPolicyRes = apiClient.fetchPinPolicy(serverUrl, deviceId, secret)
@@ -462,7 +552,7 @@ class PlayerActivity : ComponentActivity() {
                     withContext(Dispatchers.Main) {
                         activePlaylist.clear()
                         activePlaylist.addAll(playable)
-                        currentItemIndex.intValue = 0
+                        applySyncAlignment(manifest, playable)
                         isPausedState.value = manifest.paused
                     }
                 }
@@ -652,7 +742,22 @@ class PlayerActivity : ComponentActivity() {
             )
         }
 
+        // Synced groups re-derive their position from the shared server clock at
+        // every transition. Correct only when the index moved or drift exceeds
+        // 400ms so small timing jitter does not cause visible re-seeks.
+        val aligned = computeAlignedPlayback(activePlaylist)
+        if (aligned != null) {
+            val indexChanged = aligned.index != currentItemIndex.intValue
+            val drift = aligned.offsetWithinItemMs - currentItemStartOffsetMs.value
+            if (indexChanged || abs(drift) > SYNC_DRIFT_TOLERANCE_MS) {
+                currentItemIndex.intValue = aligned.index
+                currentItemStartOffsetMs.value = aligned.offsetWithinItemMs
+                return
+            }
+        }
+
         currentItemIndex.intValue = (currentItemIndex.intValue + 1) % activePlaylist.size
+        currentItemStartOffsetMs.value = 0L
     }
 
     private fun onCornerTapped() {
@@ -719,9 +824,12 @@ fun PlayerItemView(
     item: ManifestItem,
     cacheManager: AssetCacheManager,
     isPaused: Boolean,
+    startOffsetMs: Long = 0L,
     onItemFinished: () -> Unit
 ) {
     val context = LocalContext.current
+    val offsetMs = startOffsetMs.coerceAtLeast(0L)
+    val remainingSlotMs = max(1000L, item.durationMs.toLong() - offsetMs)
 
     when (item.type) {
         "video" -> {
@@ -761,13 +869,18 @@ fun PlayerItemView(
                     }
                 }
 
-                LaunchedEffect(exoPlayer, isPaused) {
+                LaunchedEffect(exoPlayer, isPaused, offsetMs) {
                     exoPlayer.playWhenReady = !isPaused
+                    // Join the shared timeline: seek into the clip when aligned,
+                    // but leave small drift alone to avoid stutter.
+                    if (offsetMs > 0L && abs(exoPlayer.currentPosition - offsetMs) > SYNC_DRIFT_TOLERANCE_MS) {
+                        exoPlayer.seekTo(offsetMs)
+                    }
                 }
 
-                LaunchedEffect(item.id, isPaused) {
+                LaunchedEffect(item.id, isPaused, offsetMs) {
                     if (!isPaused) {
-                        delay(item.durationMs.toLong().coerceAtLeast(1000L))
+                        delay(remainingSlotMs)
                         onItemFinished()
                     }
                 }
@@ -819,9 +932,9 @@ fun PlayerItemView(
                         .background(Color.Black)
                 )
             } else {
-                LaunchedEffect(item.id, isPaused) {
+                LaunchedEffect(item.id, isPaused, offsetMs) {
                     if (!isPaused) {
-                        delay(item.durationMs.toLong().coerceAtLeast(1000L))
+                        delay(remainingSlotMs)
                         onItemFinished()
                     }
                 }
@@ -838,9 +951,9 @@ fun PlayerItemView(
         "website", "instagram" -> {
             val targetUrl = item.url ?: "about:blank"
 
-            LaunchedEffect(item.id, isPaused) {
+            LaunchedEffect(item.id, isPaused, offsetMs) {
                 if (!isPaused) {
-                    delay(item.durationMs.toLong().coerceAtLeast(1000L))
+                    delay(remainingSlotMs)
                     onItemFinished()
                 }
             }

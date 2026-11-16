@@ -5,10 +5,11 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { generatePairingCodeForClient, logAuditEvent } from "@/lib/db/saas-store";
 import { getOrganizationQuota } from "@/lib/db/quotas";
-import { broadcastDeviceCommand, broadcastDeviceCommands } from "@/lib/device/broadcast";
+import { broadcastDeviceCommands } from "@/lib/device/broadcast";
 import {
-  removeMediaFromClientPlaylists,
-  syncClientAdPlaylist,
+  applyDifferentContentToScreens,
+  applySameContentToScreens,
+  getScreenPlaylistSummaries,
 } from "@/lib/media/client-ads";
 
 /**
@@ -79,13 +80,14 @@ export async function deleteClientMediaAction(mediaId: string) {
   }
 
   // playlist_items.media_id is ON DELETE RESTRICT: unlink the asset first.
-  await removeMediaFromClientPlaylists(member.org_id, mediaId);
+  await admin
+    .from("playlist_items")
+    .delete()
+    .eq("org_id", member.org_id)
+    .eq("media_id", mediaId);
 
   // Delete from DB
   await admin.from("media_assets").delete().eq("id", mediaId).eq("org_id", member.org_id);
-
-  // Rebuild the loop order and fallback assignment from the remaining assets.
-  await syncClientAdPlaylist(member.org_id);
 
   await logAuditEvent({
     orgId: member.org_id,
@@ -128,12 +130,22 @@ export async function updateMediaDurationAction(mediaId: string, durationSec: nu
   return { success: true, durationSec: cleanDuration };
 }
 
+type SameStartPayload = {
+  mode: "same";
+  mediaIds: string[];
+};
+
+type DifferentAssignments = Record<string, string[]>;
+
+type StartPayload = SameStartPayload | { mode?: "start_legacy" };
+
 /**
- * Client Action: Control Playback (Start / Pause / Resume / Stop) with strict org_id scoping
+ * Client Action: Control Playback (Start / Pause / Resume / Stop)
  */
 export async function controlClientPlaybackAction(
   deviceIds: string[],
-  commandType: "start" | "pause" | "resume" | "stop"
+  commandType: "start" | "pause" | "resume" | "stop",
+  startPayload?: StartPayload
 ) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -160,7 +172,6 @@ export async function controlClientPlaybackAction(
 
   const admin = createAdminClient();
 
-  // IDOR Protection: verify all devices belong to this client's org
   const { data: validDevices } = await admin
     .from("devices")
     .select("id, name")
@@ -174,14 +185,22 @@ export async function controlClientPlaybackAction(
   const targetIds = validDevices.map((d) => d.id);
   const nowIso = new Date().toISOString();
 
-  // START ADS must guarantee an actually playable manifest: make sure the
-  // organization playlist exists, is in sync with the media library, and is
-  // assigned as the fallback for every selected screen.
   if (commandType === "start") {
-    await syncClientAdPlaylist(member.org_id, { deviceIds: targetIds });
+    if (startPayload && "mode" in startPayload && startPayload.mode === "same") {
+      const res = await applySameContentToScreens(
+        member.org_id,
+        targetIds,
+        startPayload.mediaIds || []
+      );
+      if (!res.ok) return { error: res.error || "Failed to assign content." };
+    } else {
+      return {
+        error:
+          "Choose which ads to play. Use Same Content with selected media, or save Different Content per screen.",
+      };
+    }
   }
 
-  // Canonical command types accepted by the public.command_type enum.
   let commandTypeValue: "play" | "resume" | "pause" | "stop";
   let broadcastType: string;
   let deviceUpdate: Record<string, unknown>;
@@ -213,8 +232,6 @@ export async function controlClientPlaybackAction(
     created_by: user.id,
   }));
 
-  // Starting playback also forces a fresh manifest sync so newly added media
-  // is picked up immediately.
   if (commandType === "start") {
     for (const id of targetIds) {
       commands.push({
@@ -252,4 +269,114 @@ export async function controlClientPlaybackAction(
 
   revalidatePath("/client");
   return { success: true, count: targetIds.length };
+}
+
+/**
+ * Save custom per-screen content assignments (Different Content mode).
+ */
+export async function savePerScreenAssignmentsAction(assignments: DifferentAssignments) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Authentication required." };
+
+  const { data: member } = await supabase
+    .from("org_members")
+    .select("org_id")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (!member) return { error: "Organization not found." };
+
+  const account = await getOrganizationQuota(member.org_id);
+  if (account?.planStatus === "suspended") {
+    return { error: "Account suspended. Playback controls are disabled." };
+  }
+
+  const deviceIds = Object.keys(assignments || {});
+  if (deviceIds.length === 0) return { error: "No screen assignments provided." };
+
+  const admin = createAdminClient();
+  const { data: validDevices } = await admin
+    .from("devices")
+    .select("id")
+    .eq("org_id", member.org_id)
+    .in("id", deviceIds);
+  const validSet = new Set((validDevices ?? []).map((d) => d.id));
+  const filtered: Record<string, string[]> = {};
+  for (const [id, mediaIds] of Object.entries(assignments)) {
+    if (validSet.has(id) && Array.isArray(mediaIds) && mediaIds.length > 0) {
+      filtered[id] = mediaIds;
+    }
+  }
+  if (Object.keys(filtered).length === 0) {
+    return { error: "Select at least one ad for a valid screen." };
+  }
+
+  const res = await applyDifferentContentToScreens(member.org_id, filtered);
+  if (!res.ok) return { error: res.error || "Failed to save assignments." };
+
+  // Start playback on those screens with their custom playlists.
+  const targetIds = Object.keys(filtered);
+  const nowIso = new Date().toISOString();
+  const commands: Array<Record<string, unknown>> = [];
+  for (const id of targetIds) {
+    commands.push({
+      org_id: member.org_id,
+      device_id: id,
+      type: "play",
+      payload: { triggeredBy: "client_save_per_screen", startedAt: nowIso },
+      status: "pending",
+      created_by: user.id,
+    });
+    commands.push({
+      org_id: member.org_id,
+      device_id: id,
+      type: "sync_now",
+      payload: { triggeredBy: "client_save_per_screen" },
+      status: "pending",
+      created_by: user.id,
+    });
+  }
+
+  await Promise.all([
+    admin
+      .from("devices")
+      .update({ kiosk_active: true, kiosk_desired: true, paused: false })
+      .eq("org_id", member.org_id)
+      .in("id", targetIds),
+    admin.from("device_commands").insert(commands),
+  ]);
+
+  await broadcastDeviceCommands(targetIds, "play");
+
+  revalidatePath("/client");
+  return { success: true, count: targetIds.length };
+}
+
+/**
+ * Get playlist summaries for client screens (for UI polling).
+ */
+export async function getClientScreenSummariesAction(deviceIds: string[]) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Authentication required." };
+
+  const { data: member } = await supabase
+    .from("org_members")
+    .select("org_id")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (!member) return { error: "Organization not found." };
+
+  const ids = Array.from(new Set((deviceIds || []).filter(Boolean)));
+  if (ids.length === 0) return { summaries: {} };
+
+  const admin = createAdminClient();
+  const { data: validDevices } = await admin
+    .from("devices")
+    .select("id")
+    .eq("org_id", member.org_id)
+    .in("id", ids);
+  const validIds = (validDevices ?? []).map((d) => d.id);
+  const summaries = await getScreenPlaylistSummaries(member.org_id, validIds);
+  return { summaries };
 }

@@ -47,7 +47,10 @@ data class ManifestResponse(
     @SerialName("kiosk_desired") val kioskDesired: Boolean = true,
     @SerialName("orientation") val orientation: String = "auto",
     @SerialName("items") val items: List<ManifestItem> = emptyList(),
-    @SerialName("synced_at") val syncedAt: String? = null
+    @SerialName("synced_at") val syncedAt: String? = null,
+    @SerialName("server_now_ms") val serverNowMs: Long? = null,
+    @SerialName("sync_group_id") val syncGroupId: String? = null,
+    @SerialName("playlist_started_at_ms") val playlistStartedAtMs: Long? = null
 )
 
 @Serializable

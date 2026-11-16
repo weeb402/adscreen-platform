@@ -1,11 +1,16 @@
+import { randomUUID } from "crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
- * The Client Portal intentionally exposes a single, zero-configuration ad loop.
- * Every active media asset in the organization belongs to that loop, and each
- * paired screen falls back to it when no campaign targets the device.
+ * Per-screen playlist and sync helpers for the Client Portal (v1.2.2).
+ *
+ * - "Same" mode: selected screens share one ordered playlist and a sync group
+ *   (sync_group_id + playlist_started_at) so playback stays time-aligned.
+ * - "Different" mode: each screen gets its own ordered playlist with no sync.
+ *
+ * Sync metadata is stored in devices.hardware_info JSONB for live compatibility
+ * (columns may not exist yet) and read by the device manifest endpoint.
  */
-export const CLIENT_ADS_PLAYLIST_NAME = "Client Ads Loop";
 
 export type ClientAdManifestItem = {
   id: string;
@@ -24,10 +29,15 @@ export type ClientAdManifestItem = {
   url: null;
 };
 
-export type ClientPlaylistSyncResult = {
-  playlistId: string | null;
+export type ScreenPlaylistSummary = {
+  deviceId: string;
+  kind: "none" | "synced" | "custom";
+  label: string;
   itemCount: number;
-  error?: string;
+  totalSeconds: number;
+  mediaTitles: string[];
+  syncGroupId: string | null;
+  playlistStartedAt: string | null;
 };
 
 type MediaRow = {
@@ -48,233 +58,360 @@ type PlaylistItemRow = {
   duration_seconds: number | null;
   fit: string;
   transition: string;
+  media_assets:
+    | {
+        id: string;
+        type: string;
+        title: string;
+        storage_path: string | null;
+        mime_type: string | null;
+        size_bytes: number | null;
+        sha256: string | null;
+        duration_ms: number | null;
+      }
+    | {
+        id: string;
+        type: string;
+        title: string;
+        storage_path: string | null;
+        mime_type: string | null;
+        size_bytes: number | null;
+        sha256: string | null;
+        duration_ms: number | null;
+      }[]
+    | null;
 };
 
-function toManifestItem(media: MediaRow, index: number): ClientAdManifestItem {
-  const durationMs =
-    typeof media.duration_ms === "number" && media.duration_ms > 0
-      ? Math.round(media.duration_ms)
-      : media.type === "video"
-        ? 15000
-        : 10000;
-
-  return {
-    id: media.id,
-    media_id: media.id,
-    type: media.type === "video" ? "video" : "image",
-    title: media.title,
-    storage_path: media.storage_path,
-    mime_type: media.mime_type,
-    size_bytes: media.size_bytes,
-    sha256: media.sha256,
-    duration_ms: durationMs,
-    duration_seconds: Math.max(1, Math.round(durationMs / 1000)),
-    fit_mode: "contain",
-    order_index: index,
-    transition: "fade",
-    url: null,
-  };
+function normalizeSeconds(durationMs: number | null, durationSeconds: number | null): number {
+  if (typeof durationSeconds === "number" && durationSeconds > 0) {
+    return Math.max(1, Math.round(durationSeconds));
+  }
+  if (typeof durationMs === "number" && durationMs > 0) {
+    return Math.max(1, Math.round(durationMs / 1000));
+  }
+  return 10;
 }
 
-/**
- * Builds canonical manifest items straight from the organization's active
- * media library. Used as a last-resort fallback when the stored procedure
- * cannot resolve a playlist (for example on a database that predates the
- * Client Ads Loop assignment).
- */
-export async function buildClientAdManifestItems(
-  orgId: string
-): Promise<ClientAdManifestItem[]> {
-  const admin = createAdminClient();
-  const { data: assets, error } = await admin
-    .from("media_assets")
-    .select(
-      "id, type, title, storage_path, mime_type, size_bytes, sha256, duration_ms, created_at"
-    )
-    .eq("org_id", orgId)
-    .is("deleted_at", null)
-    .order("created_at", { ascending: true });
-
-  if (error || !assets) return [];
-  return (assets as MediaRow[]).map((media, index) => toManifestItem(media, index));
+function normalizeAsset(
+  asset: PlaylistItemRow["media_assets"]
+): NonNullable<Exclude<PlaylistItemRow["media_assets"], any[]>> | null {
+  if (!asset) return null;
+  return Array.isArray(asset) ? asset[0] ?? null : asset;
 }
 
-/**
- * Keeps the organization's implicit ad loop in sync with its media library and
- * assigns it as the fallback playlist for every screen (or the supplied subset).
- *
- * This is idempotent and safe to call from manifest polling, uploads, deletes,
- * and the START ADS action.
- */
-export async function syncClientAdPlaylist(
+export function buildClientAdManifestItemsFromPlaylist(
+  items: PlaylistItemRow[]
+): ClientAdManifestItem[] {
+  return items
+    .map((item) => {
+      const asset = normalizeAsset(item.media_assets);
+      if (!asset) return null;
+      const durationSeconds = normalizeSeconds(asset.duration_ms, item.duration_seconds);
+      return {
+        id: item.media_id,
+        media_id: item.media_id,
+        type: asset.type === "video" ? "video" : "image",
+        title: asset.title,
+        storage_path: asset.storage_path,
+        mime_type: asset.mime_type,
+        size_bytes: asset.size_bytes,
+        sha256: asset.sha256,
+        duration_ms: durationSeconds * 1000,
+        duration_seconds: durationSeconds,
+        fit_mode: "contain" as const,
+        order_index: item.position,
+        transition: "fade" as const,
+        url: null,
+      } satisfies ClientAdManifestItem;
+    })
+    .filter((item): item is ClientAdManifestItem => Boolean(item))
+    .sort((a, b) => a.order_index - b.order_index)
+    .map((item, index) => ({ ...item, order_index: index }));
+}
+
+export function getSyncMetaFromHardwareInfo(
+  hardwareInfo: unknown
+): { syncGroupId: string | null; playlistStartedAt: string | null } {
+  if (!hardwareInfo || typeof hardwareInfo !== "object" || Array.isArray(hardwareInfo)) {
+    return { syncGroupId: null, playlistStartedAt: null };
+  }
+  const info = hardwareInfo as Record<string, unknown>;
+  const syncGroupId =
+    typeof info.sync_group_id === "string" && info.sync_group_id.trim()
+      ? info.sync_group_id.trim()
+      : null;
+  const playlistStartedAt =
+    typeof info.playlist_started_at === "string" && info.playlist_started_at.trim()
+      ? info.playlist_started_at.trim()
+      : null;
+  return { syncGroupId, playlistStartedAt };
+}
+
+async function getOrgMediaByIds(
+  admin: ReturnType<typeof createAdminClient>,
   orgId: string,
-  options: { deviceIds?: string[] } = {}
-): Promise<ClientPlaylistSyncResult> {
-  const admin = createAdminClient();
-
-  const { data: assets, error: assetsError } = await admin
+  mediaIds: string[]
+): Promise<{ media?: MediaRow[]; error?: string }> {
+  if (mediaIds.length === 0) return { media: [] };
+  const unique = Array.from(new Set(mediaIds));
+  const { data, error } = await admin
     .from("media_assets")
-    .select(
-      "id, type, title, storage_path, mime_type, size_bytes, sha256, duration_ms, created_at"
-    )
+    .select("id, type, title, storage_path, mime_type, size_bytes, sha256, duration_ms, created_at")
     .eq("org_id", orgId)
     .is("deleted_at", null)
-    .order("created_at", { ascending: true });
+    .in("type", ["video", "image"])
+    .in("id", unique);
+  if (error) return { error: error.message };
+  const byId = new Map(((data ?? []) as MediaRow[]).map((m) => [m.id, m]));
+  // Preserve requested order; ignore unknown/deleted IDs.
+  const ordered = mediaIds.map((id) => byId.get(id)).filter(Boolean) as MediaRow[];
+  return { media: ordered };
+}
 
-  if (assetsError) {
-    return { playlistId: null, itemCount: 0, error: assetsError.message };
-  }
-
-  const mediaRows = (assets || []) as MediaRow[];
-  if (mediaRows.length === 0) {
-    return { playlistId: null, itemCount: 0 };
-  }
-
-  const { data: existingPlaylist, error: playlistError } = await admin
+async function getOrCreateNamedPlaylist(
+  admin: ReturnType<typeof createAdminClient>,
+  orgId: string,
+  name: string,
+  description: string
+): Promise<{ playlistId?: string; error?: string }> {
+  const { data: existing, error: existingError } = await admin
     .from("playlists")
     .select("id")
     .eq("org_id", orgId)
-    .eq("name", CLIENT_ADS_PLAYLIST_NAME)
+    .eq("name", name)
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle();
-
-  if (playlistError) {
-    return { playlistId: null, itemCount: 0, error: playlistError.message };
+  if (existingError) return { error: existingError.message };
+  if (existing?.id) return { playlistId: existing.id };
+  const { data: created, error: createError } = await admin
+    .from("playlists")
+    .insert({ org_id: orgId, name, description })
+    .select("id")
+    .single();
+  if (createError || !created?.id) {
+    return { error: createError?.message ?? "Failed to create playlist." };
   }
-
-  let playlistId = existingPlaylist?.id as string | undefined;
-
-  if (!playlistId) {
-    const { data: created, error: createError } = await admin
-      .from("playlists")
-      .insert({
-        org_id: orgId,
-        name: CLIENT_ADS_PLAYLIST_NAME,
-        description:
-          "Automatic loop containing every active ad uploaded in the Client Portal.",
-      })
-      .select("id")
-      .single();
-
-    if (createError || !created) {
-      return {
-        playlistId: null,
-        itemCount: 0,
-        error: createError?.message || "Could not create the organization playlist.",
-      };
-    }
-    playlistId = created.id as string;
-  }
-
-  const { data: existingItems, error: itemsError } = await admin
-    .from("playlist_items")
-    .select("media_id, position, duration_seconds, fit, transition")
-    .eq("playlist_id", playlistId)
-    .order("position", { ascending: true });
-
-  if (itemsError) {
-    return { playlistId, itemCount: 0, error: itemsError.message };
-  }
-
-  const desired = mediaRows.map((media, index) => ({
-    media,
-    position: index,
-    durationSeconds: toManifestItem(media, index).duration_seconds,
-  }));
-
-  const current = (existingItems || []) as PlaylistItemRow[];
-  const isInSync =
-    current.length === desired.length &&
-    desired.every((entry, index) => {
-      const item = current[index];
-      return (
-        item?.media_id === entry.media.id &&
-        item.position === entry.position &&
-        Number(item.duration_seconds || 0) === entry.durationSeconds &&
-        item.fit === "contain" &&
-        item.transition === "fade"
-      );
-    });
-
-  if (!isInSync) {
-    // Delete first: playlist_items.media_id is ON DELETE RESTRICT, while
-    // (playlist_id, position) is unique. Replacing the set wholesale avoids
-    // both constraint conflicts and stale rows.
-    const { error: deleteError } = await admin
-      .from("playlist_items")
-      .delete()
-      .eq("playlist_id", playlistId);
-
-    if (deleteError) {
-      return { playlistId, itemCount: current.length, error: deleteError.message };
-    }
-
-    const { error: insertError } = await admin.from("playlist_items").insert(
-      desired.map(({ media, position, durationSeconds }) => ({
-        playlist_id: playlistId,
-        org_id: orgId,
-        media_id: media.id,
-        position,
-        duration_seconds: durationSeconds,
-        fit: "contain",
-        transition: "fade",
-      }))
-    );
-
-    if (insertError) {
-      return { playlistId, itemCount: 0, error: insertError.message };
-    }
-  }
-
-  let targetDeviceIds = (options.deviceIds || []).filter(Boolean);
-  if (targetDeviceIds.length === 0) {
-    const { data: devices, error: devicesError } = await admin
-      .from("devices")
-      .select("id")
-      .eq("org_id", orgId);
-
-    if (devicesError) {
-      return { playlistId, itemCount: desired.length, error: devicesError.message };
-    }
-    targetDeviceIds = (devices || []).map((device) => device.id as string);
-  }
-
-  if (targetDeviceIds.length > 0) {
-    const { error: fallbackError } = await admin
-      .from("device_fallback_playlists")
-      .upsert(
-        targetDeviceIds.map((deviceId) => ({
-          device_id: deviceId,
-          playlist_id: playlistId,
-        })),
-        { onConflict: "device_id" }
-      );
-
-    if (fallbackError) {
-      return {
-        playlistId,
-        itemCount: desired.length,
-        error: fallbackError.message,
-      };
-    }
-  }
-
-  return { playlistId, itemCount: desired.length };
+  return { playlistId: created.id };
 }
 
-/**
- * Removes every playlist reference to a media asset before the asset row is
- * deleted (the FK is ON DELETE RESTRICT).
- */
-export async function removeMediaFromClientPlaylists(
+async function replacePlaylistItems(
+  admin: ReturnType<typeof createAdminClient>,
   orgId: string,
-  mediaId: string
-): Promise<void> {
-  const admin = createAdminClient();
-  await admin
+  playlistId: string,
+  media: MediaRow[]
+): Promise<{ error?: string }> {
+  const { error: deleteError } = await admin
     .from("playlist_items")
     .delete()
+    .eq("playlist_id", playlistId);
+  if (deleteError) return { error: deleteError.message };
+  if (media.length === 0) return {};
+  const rows = media.map((item, index) => ({
+    playlist_id: playlistId,
+    org_id: orgId,
+    media_id: item.id,
+    position: index,
+    duration_seconds: normalizeSeconds(item.duration_ms, null),
+    fit: "contain",
+    transition: "fade",
+  }));
+  const { error: insertError } = await admin.from("playlist_items").insert(rows);
+  if (insertError) return { error: insertError.message };
+  return {};
+}
+
+async function setDeviceSyncMeta(
+  admin: ReturnType<typeof createAdminClient>,
+  deviceIds: string[],
+  syncGroupId: string | null,
+  playlistStartedAt: string | null
+): Promise<void> {
+  if (deviceIds.length === 0) return;
+  const { data: devices } = await admin
+    .from("devices")
+    .select("id, hardware_info")
+    .in("id", deviceIds);
+  const rows = (devices ?? []) as { id: string; hardware_info: Record<string, unknown> | null }[];
+  await Promise.all(
+    rows.map(async (d) => {
+      const info = {
+        ...(d.hardware_info && typeof d.hardware_info === "object" ? d.hardware_info : {}),
+      } as Record<string, unknown>;
+      if (syncGroupId) info.sync_group_id = syncGroupId;
+      else delete info.sync_group_id;
+      if (playlistStartedAt) info.playlist_started_at = playlistStartedAt;
+      else delete info.playlist_started_at;
+      await admin.from("devices").update({ hardware_info: info }).eq("id", d.id);
+    })
+  );
+}
+
+export async function applySameContentToScreens(
+  orgId: string,
+  screenIds: string[],
+  mediaIds: string[]
+): Promise<{
+  ok: boolean;
+  error?: string;
+  playlistId?: string;
+  itemCount?: number;
+  syncGroupId?: string;
+  playlistStartedAt?: string;
+}> {
+  if (screenIds.length === 0) return { ok: false, error: "Select at least one screen." };
+  const admin = createAdminClient();
+  const { media, error: mediaError } = await getOrgMediaByIds(admin, orgId, mediaIds);
+  if (mediaError) return { ok: false, error: mediaError };
+  if (!media || media.length === 0) return { ok: false, error: "Select at least one ad to play." };
+
+  const syncGroupId = randomUUID();
+  const playlistStartedAt = new Date().toISOString();
+  const playlistName = `Synced Ads ${syncGroupId.slice(0, 8)}`;
+  const { playlistId, error: plErr } = await getOrCreateNamedPlaylist(
+    admin,
+    orgId,
+    playlistName,
+    "Synced per-screen playlist created by Client Portal (same content)."
+  );
+  if (!playlistId) return { ok: false, error: plErr ?? "Failed to create playlist." };
+
+  const repl = await replacePlaylistItems(admin, orgId, playlistId, media);
+  if (repl.error) return { ok: false, error: repl.error };
+
+  const fallbackRows = screenIds.map((deviceId) => ({ device_id: deviceId, playlist_id: playlistId }));
+  const { error: fallbackError } = await admin
+    .from("device_fallback_playlists")
+    .upsert(fallbackRows, { onConflict: "device_id" });
+  if (fallbackError) return { ok: false, error: fallbackError.message };
+
+  await setDeviceSyncMeta(admin, screenIds, syncGroupId, playlistStartedAt);
+
+  return { ok: true, playlistId, itemCount: media.length, syncGroupId, playlistStartedAt };
+}
+
+export async function applyDifferentContentToScreens(
+  orgId: string,
+  assignments: Record<string, string[]>
+): Promise<{ ok: boolean; error?: string; updated?: number }> {
+  const admin = createAdminClient();
+  const entries = Object.entries(assignments).filter(([, ids]) => ids.length > 0);
+  if (entries.length === 0) return { ok: false, error: "Assign at least one ad to a screen." };
+
+  let updated = 0;
+  for (const [deviceId, mediaIds] of entries) {
+    const { media, error: mediaError } = await getOrgMediaByIds(admin, orgId, mediaIds);
+    if (mediaError) return { ok: false, error: mediaError };
+    if (!media || media.length === 0) continue;
+
+    const playlistName = `Screen Ads ${deviceId.slice(0, 8)}`;
+    const { playlistId, error: plErr } = await getOrCreateNamedPlaylist(
+      admin,
+      orgId,
+      playlistName,
+      `Per-screen playlist for device ${deviceId}.`
+    );
+    if (!playlistId) return { ok: false, error: plErr ?? "Failed to create screen playlist." };
+
+    const repl = await replacePlaylistItems(admin, orgId, playlistId, media);
+    if (repl.error) return { ok: false, error: repl.error };
+
+    const { error: fallbackError } = await admin
+      .from("device_fallback_playlists")
+      .upsert({ device_id: deviceId, playlist_id: playlistId }, { onConflict: "device_id" });
+    if (fallbackError) return { ok: false, error: fallbackError.message };
+
+    await setDeviceSyncMeta(admin, [deviceId], null, null);
+    updated++;
+  }
+
+  return { ok: true, updated };
+}
+
+export async function getScreenPlaylistSummaries(
+  orgId: string,
+  deviceIds: string[]
+): Promise<Record<string, ScreenPlaylistSummary>> {
+  const admin = createAdminClient();
+  if (deviceIds.length === 0) return {};
+
+  const { data: devices } = await admin
+    .from("devices")
+    .select("id, hardware_info")
     .eq("org_id", orgId)
-    .eq("media_id", mediaId);
+    .in("id", deviceIds);
+  const deviceRows = (devices ?? []) as { id: string; hardware_info: unknown }[];
+  const syncByDevice = new Map(deviceRows.map((d) => [d.id, getSyncMetaFromHardwareInfo(d.hardware_info)]));
+
+  const { data: fallbacks } = await admin
+    .from("device_fallback_playlists")
+    .select("device_id, playlist_id")
+    .in("device_id", deviceIds);
+  const fbRows = (fallbacks ?? []) as { device_id: string; playlist_id: string }[];
+  const playlistByDevice = new Map(fbRows.map((f) => [f.device_id, f.playlist_id]));
+  const playlistIds = Array.from(new Set(fbRows.map((f) => f.playlist_id)));
+
+  const itemsByPlaylist = new Map<string, { count: number; totalSeconds: number; titles: string[] }>();
+  if (playlistIds.length > 0) {
+    const { data: items } = await admin
+      .from("playlist_items")
+      .select("playlist_id, position, duration_seconds, media_assets(title, duration_ms)")
+      .in("playlist_id", playlistIds)
+      .order("position", { ascending: true });
+    for (const row of (items ?? []) as any[]) {
+      const pid = row.playlist_id as string;
+      const asset = normalizeAsset(row.media_assets as PlaylistItemRow["media_assets"]);
+      const secs = normalizeSeconds(asset?.duration_ms ?? null, row.duration_seconds ?? null);
+      const title = asset?.title ?? "Ad";
+      const entry = itemsByPlaylist.get(pid) ?? { count: 0, totalSeconds: 0, titles: [] };
+      entry.count += 1;
+      entry.totalSeconds += secs;
+      if (entry.titles.length < 3) entry.titles.push(title);
+      itemsByPlaylist.set(pid, entry);
+    }
+  }
+
+  const out: Record<string, ScreenPlaylistSummary> = {};
+  for (const deviceId of deviceIds) {
+    const sync = syncByDevice.get(deviceId) ?? { syncGroupId: null, playlistStartedAt: null };
+    const pid = playlistByDevice.get(deviceId);
+    const info = pid ? itemsByPlaylist.get(pid) : undefined;
+    if (!pid || !info || info.count === 0) {
+      out[deviceId] = {
+        deviceId,
+        kind: "none",
+        label: "No ads assigned",
+        itemCount: 0,
+        totalSeconds: 0,
+        mediaTitles: [],
+        syncGroupId: sync.syncGroupId,
+        playlistStartedAt: sync.playlistStartedAt,
+      };
+      continue;
+    }
+    const kind: ScreenPlaylistSummary["kind"] = sync.syncGroupId ? "synced" : "custom";
+    const short = info.titles.join(", ");
+    const label =
+      kind === "synced"
+        ? `Synced Group • ${info.count} ad${info.count === 1 ? "" : "s"} (${info.totalSeconds}s loop)`
+        : info.count === 1
+        ? `Custom • ${short} (${info.totalSeconds}s)`
+        : `Custom • ${info.count} ads (${info.totalSeconds}s loop)`;
+    out[deviceId] = {
+      deviceId,
+      kind,
+      label,
+      itemCount: info.count,
+      totalSeconds: info.totalSeconds,
+      mediaTitles: info.titles,
+      syncGroupId: sync.syncGroupId,
+      playlistStartedAt: sync.playlistStartedAt,
+    };
+  }
+  return out;
+}
+
+// Legacy org-wide sync removed in v1.2.2.
+export async function syncClientAdPlaylist(): Promise<never> {
+  throw new Error("syncClientAdPlaylist removed in v1.2.2; use per-screen assignment APIs.");
 }
