@@ -4,12 +4,12 @@ import android.annotation.SuppressLint
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
@@ -34,11 +34,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.adscreen.player.BuildConfig
+import com.adscreen.player.R
 import com.adscreen.player.core.crypto.EmergencyRecoveryVerifier
 import com.adscreen.player.core.crypto.KeyStoreManager
 import com.adscreen.player.core.crypto.PinVerifier
@@ -740,8 +742,15 @@ fun PlayerItemView(
             } else {
                 val videoUri = android.net.Uri.fromFile(cachedFile)
 
+                // Software/naive decoder fallback keeps unusual signage codecs
+                // (e.g. MJPEG or HEVC on cheap boards) rendering instead of
+                // failing to a black picture.
+                val renderersFactory = remember {
+                    DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+                }
+
                 val exoPlayer = remember(item.id, cachedFile.absolutePath) {
-                    ExoPlayer.Builder(context).build().apply {
+                    ExoPlayer.Builder(context, renderersFactory).build().apply {
                         // Assign a slot length via duration_ms and loop the
                         // local media within that slot so short clips fill the
                         // full ad time even when the network is down.
@@ -771,21 +780,25 @@ fun PlayerItemView(
 
                 AndroidView(
                     factory = { ctx ->
-                        PlayerView(ctx).apply {
+                        // Inflate the TextureView-backed PlayerView. The default
+                        // SurfaceView path renders a black picture (with audio)
+                        // on some commercial signage boards because the surface
+                        // is not composited with the Compose hierarchy.
+                        (LayoutInflater.from(ctx)
+                            .inflate(R.layout.view_texture_player, null) as PlayerView).apply {
                             player = exoPlayer
                             useController = false
+                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                             resizeMode =
                                 if (item.fitMode == "cover") {
                                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                                 } else {
                                     AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
-                            setShutterBackgroundColor(android.graphics.Color.BLACK)
-                            layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT
-                            )
                         }
+                    },
+                    update = { view ->
+                        view.player = exoPlayer
                     },
                     modifier = Modifier.fillMaxSize()
                 )

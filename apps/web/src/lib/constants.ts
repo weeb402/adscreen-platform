@@ -11,7 +11,7 @@ export const ANDROID_APK_URL =
   process.env.NEXT_PUBLIC_ANDROID_APK_URL ||
   "https://dtokpxjcrcyrwzisrvva.supabase.co/storage/v1/object/public/releases/adscreen-player-latest.apk";
 
-export const ANDROID_APP_VERSION = "1.2.0";
-export const ANDROID_APP_VERSION_CODE = 3;
+export const ANDROID_APP_VERSION = "1.2.1";
+export const ANDROID_APP_VERSION_CODE = 4;
 export const ANDROID_APK_SIZE = "~14 MB";
 export const ANDROID_MIN_VERSION = "Android 7.0+";

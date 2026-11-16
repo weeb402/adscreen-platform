@@ -48,9 +48,9 @@ const highlights = [
 ];
 
 const releaseNotes = [
+  "Video black-screen fix: videos now render through a TextureView with decoder fallback, so picture and audio stay in sync on commercial signage boards.",
   "In-app updates: the player checks for a new APK on launch and every 15 minutes, then downloads and installs it with an Update Now prompt.",
-  "Reliable ad sync: the Client Ads Loop now rebuilds itself from the media library, so paired screens start playing as soon as an ad is uploaded.",
-  "Instant unpair: a new Unpair button on every screen card frees the screen slot immediately and returns the standee to pairing.",
+  "Reliable ad sync and instant unpair: the Client Ads Loop rebuilds itself from the media library, and the Unpair button frees a screen slot immediately.",
 ];
 
 const setupSteps = [
