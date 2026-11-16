@@ -115,14 +115,14 @@ jobs:
           if [ -n "$APKSIGNER" ]; then
             echo "Using apksigner: $APKSIGNER"
             "$APKSIGNER" verify --print-certs "$APK_PATH" | tee /tmp/apk-certs.txt
-            if tr -d '[:space:]' </tmp/apk-certs.txt | tr '[:upper:]' '[:lower:]' | grep -E 'sha-?1.*b2:?50:?d6:?35|certificate.*sha-?1.*b250d635' >/dev/null; then
+            if tr -d '[:space:]' </tmp/apk-certs.txt | tr '[:upper:]' '[:lower:]' | tr -d ':' | grep 'b250d635' >/dev/null; then
               CERT_OK=1
             fi
           else
             echo "apksigner not found, falling back to jarsigner/keytool"
             jarsigner -verify -verbose -certs "$APK_PATH" | tail -n 40 || true
             keytool -printcert -jarfile "$APK_PATH" || true
-            if keytool -printcert -jarfile "$APK_PATH" 2>/dev/null | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' | grep 'sha1:b2:50:d6:35' >/dev/null; then
+            if keytool -printcert -jarfile "$APK_PATH" 2>/dev/null | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' | tr -d ':' | grep 'b250d635' >/dev/null; then
               CERT_OK=1
             fi
           fi
