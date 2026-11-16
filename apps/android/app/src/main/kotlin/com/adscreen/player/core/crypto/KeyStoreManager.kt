@@ -142,18 +142,20 @@ class KeyStoreManager(context: Context) {
             if (!keyStore.containsAlias(LEGACY_KEY_ALIAS)) return null
             val secretKey = (keyStore.getEntry(LEGACY_KEY_ALIAS, null) as KeyStore.SecretKeyEntry).secretKey
 
-            fun decrypt(encryptedBase64: String): String? = try {
-                val combined = Base64.decode(encryptedBase64, Base64.NO_WRAP)
-                if (combined.size < 12) return null
-                val iv = ByteArray(12)
-                System.arraycopy(combined, 0, iv, 0, 12)
-                val cipherText = ByteArray(combined.size - 12)
-                System.arraycopy(combined, 12, cipherText, 0, cipherText.size)
-                val cipher = Cipher.getInstance(AES_GCM_NO_PADDING)
-                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
-                String(cipher.doFinal(cipherText), Charsets.UTF_8)
-            } catch (_: Exception) {
-                null
+            fun decrypt(encryptedBase64: String): String? {
+                return try {
+                    val combined = Base64.decode(encryptedBase64, Base64.NO_WRAP)
+                    if (combined.size < 12) return null
+                    val iv = ByteArray(12)
+                    System.arraycopy(combined, 0, iv, 0, 12)
+                    val cipherText = ByteArray(combined.size - 12)
+                    System.arraycopy(combined, 12, cipherText, 0, cipherText.size)
+                    val cipher = Cipher.getInstance(AES_GCM_NO_PADDING)
+                    cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
+                    String(cipher.doFinal(cipherText), Charsets.UTF_8)
+                } catch (_: Exception) {
+                    null
+                }
             }
 
             val deviceId = legacy.getString(KEY_DEVICE_ID, null)?.let { decrypt(it) }
