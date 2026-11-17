@@ -82,10 +82,39 @@ export function prependRelease(
 
 export const ANDROID_RELEASES: AndroidRelease[] = [
   defineRelease({
+    version: "1.3.3",
+    versionCode: 9,
+    releaseDate: "2026-11-17",
+    badge: "Latest • Recommended",
+    buildType: "Signed Release (R8 Hardened)",
+    bestFor:
+      "Every unattended standee that needs reliable content sync, always-on Wi-Fi, and auditable proof of ad playback.",
+    highlights: [
+      "Strict numeric OTA gate: updates are offered only when remote.versionCode > BuildConfig.VERSION_CODE, so v1.3.2 never prompts to install itself.",
+      "One canonical device-manifest resolver now powers /client summaries, /api/v1/player/sync, /api/v1/player/items, and /api/v1/device/manifest, with valid signed media URLs and state: playing.",
+      "Idle screens bypass cached 304 ETags every 10 seconds until playable ads arrive and show download/decode errors directly on the Ready screen.",
+      "Always-On Wi-Fi: boot, locked boot, quickboot, app launch/resume, coroutine watchdog, and a process-independent 10-second alarm watchdog re-enable the radio and reconnect saved networks.",
+      "Offline-buffered Proof-of-Play: exact rendered milliseconds, UUID event IDs, atomic pending_impressions.json queue, 30-second and validated-network flush with event_id deduplication.",
+      "Client and admin Proof-of-Play dashboards with KPI cards, range/screen filters, per-ad and per-screen runtime tables, and CSV export.",
+    ],
+    improvementsOverPrevious: [
+      "Eliminates the v1.3.2 self-update loop and the synced-group screen that stayed on Ready while /client showed playing ads.",
+      "Adds immutable per-play telemetry that survives offline periods and power cuts, giving clients exact runtime instead of scheduled duration.",
+      "Keeps panels online automatically after power cuts even when Wi-Fi boots disabled or a saved network is marked down.",
+    ],
+    downloadUrl: releaseArchiveUrl("1.3.3"),
+    sizeBytes: 3859196,
+    sha256: "40a1b225f620df85902cb27cfd213d658729e74024cdb11e6ec1cfddb1c8d8d4",
+    downloadAvailable: true,
+    filterTags: ["latest", "ota", "sync"],
+    installNote:
+      "Signed with the production release key (b250d635…) so Device Owner screens update silently in place.",
+  }),
+  defineRelease({
     version: "1.3.2",
     versionCode: 8,
     releaseDate: "2026-11-17",
-    badge: "Latest • Recommended",
+    badge: "Stable",
     buildType: "Signed Release (R8 Hardened)",
     bestFor:
       "All commercial standees and Android TVs that reboot daily or experience Wi-Fi drops — especially unattended Device Owner deployments.",

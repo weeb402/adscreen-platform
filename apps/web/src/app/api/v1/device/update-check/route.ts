@@ -12,9 +12,9 @@ const PUBLISHED_ANDROID_RELEASE = {
   version_code: 9,
   version_name: "1.3.3",
   download_url: "https://adscreen-web.vercel.app/downloads/adscreen-player-latest.apk",
-  // Updated from the signed CI artifact before release publication.
-  sha256_checksum: "PENDING_V133_SHA256",
-  size_bytes: 0,
+  // Signed CI artifact from GitHub Actions run 44068143476.
+  sha256_checksum: "40a1b225f620df85902cb27cfd213d658729e74024cdb11e6ec1cfddb1c8d8d4",
+  size_bytes: 3859196,
   mandatory: false,
   published_at: "2026-11-17T12:00:00.000Z",
 } as const;
