@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.os.SystemClock
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.WindowManager
 import android.webkit.WebResourceRequest
@@ -81,10 +82,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import com.adscreen.player.core.network.WifiAutoConnector
 import com.adscreen.player.kiosk.KioskManager
 import com.adscreen.player.ui.pairing.PairingScreen
 import com.adscreen.player.ui.pin.PinExitDialog
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -95,6 +99,8 @@ import kotlin.math.abs
 import kotlin.math.max
 
 private const val SYNC_DRIFT_TOLERANCE_MS = 400L
+private const val FORCE_SYNC_DEBOUNCE_MS = 2_000L
+private const val TAG = "PlayerActivity"
 
 class PlayerActivity : ComponentActivity() {
 
@@ -147,6 +153,9 @@ class PlayerActivity : ComponentActivity() {
     private var updateCheckJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val silentUpdateInProgress = AtomicBoolean(false)
+    private lateinit var wifiAutoConnector: WifiAutoConnector
+    private val manifestSyncMutex = Mutex()
+    private val lastForcedSyncAtMs = java.util.concurrent.atomic.AtomicLong(0L)
 
     // Hidden admin exit gesture: 5 rapid taps in the top-left corner within 3 seconds
     private val topLeftTapTimes = mutableListOf<Long>()
@@ -168,6 +177,13 @@ class PlayerActivity : ComponentActivity() {
         apiClient = DeviceApiClient(okHttpClient)
         kioskManager = KioskManager(applicationContext)
         appUpdateManager = AppUpdateManager(cacheDir, okHttpClient)
+        wifiAutoConnector = WifiAutoConnector(applicationContext)
+
+        // Commercial panels frequently boot with the Wi-Fi radio switched off
+        // and no one on site to open Settings. Reclaim it immediately and keep
+        // a 15s watchdog alive while the device has no validated internet.
+        wifiAutoConnector.reclaimWifi("app-launch")
+        wifiAutoConnector.startWatchdog(lifecycleScope)
 
         kioskManager.recordAppStart()
         tickerState.value = loadCachedTicker()
@@ -454,6 +470,10 @@ class PlayerActivity : ComponentActivity() {
                     if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                         networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                     ) {
+                        // Internet just came back: re-fetch an uncached manifest
+                        // immediately so every screen recomputes serverClockOffsetMs
+                        // and jumps to the exact shared positionInLoopMs.
+                        forceSyncNow("wifi-validated")
                         triggerImmediateUpdateCheck()
                     }
                 }
@@ -466,6 +486,33 @@ class PlayerActivity : ComponentActivity() {
             networkCallback = callback
         } catch (_: Exception) {
             // Best effort; periodic checks and WorkManager still cover updates.
+        }
+    }
+
+    /**
+     * Fetches a fresh, uncached manifest so the clock offset and loop position
+     * are recalculated even when the previous ETag still matches. Debounced so
+     * a burst of network callbacks cannot stampede the server.
+     */
+    private fun forceSyncNow(reason: String) {
+        val now = SystemClock.elapsedRealtime()
+        val last = lastForcedSyncAtMs.get()
+        if (now - last < FORCE_SYNC_DEBOUNCE_MS) return
+        if (!lastForcedSyncAtMs.compareAndSet(last, now)) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                Log.i(TAG, "Instant re-sync triggered ($reason)")
+                performManifestSync(force = true)
+            } catch (_: Exception) {
+                // Offline fallback keeps the cached playlist playing.
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::wifiAutoConnector.isInitialized) {
+            wifiAutoConnector.reclaimWifi("app-resume")
         }
     }
 
@@ -694,15 +741,29 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun syncManifest() {
+    private fun syncManifest(force: Boolean = false) {
         lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                performManifestSync(force)
+            } catch (e: DeviceUnpairedException) {
+                handleUnpaired()
+            } catch (_: Exception) {
+                // Offline fallback: keep playing from the local cache.
+            }
+        }
+    }
+
+    private suspend fun performManifestSync(force: Boolean) {
+        manifestSyncMutex.withLock {
             val serverUrl = keyStoreManager.getServerUrl()
-            val deviceId = keyStoreManager.getDeviceId() ?: return@launch
-            val secret = keyStoreManager.getDeviceSecret() ?: return@launch
-            // Force a full manifest (with server_now_ms) after process start or
-            // reboot so the sync clock offset is never stale.
+            val deviceId = keyStoreManager.getDeviceId() ?: return@withLock
+            val secret = keyStoreManager.getDeviceSecret() ?: return@withLock
+            // A forced sync always bypasses the cached ETag so the response
+            // carries a fresh server_now_ms. After a process start or reboot
+            // the offset is likewise re-fetched before it is trusted.
             val lastEtag =
-                if (serverClockOffsetMs == 0L) null else localDb.getCachedManifest()?.first
+                if (force || serverClockOffsetMs == 0L) null
+                else localDb.getCachedManifest()?.first
 
             // Sync PIN policy
             val pinPolicyRes = apiClient.fetchPinPolicy(serverUrl, deviceId, secret)
@@ -759,7 +820,7 @@ class PlayerActivity : ComponentActivity() {
                 is DeviceApiClient.ManifestResult.Error -> {
                     if (res.exception is DeviceUnpairedException) {
                         handleUnpaired()
-                        return@launch
+                        return@withLock
                     }
                     // Offline fallback: continue playing from local cache
                 }
@@ -846,7 +907,7 @@ class PlayerActivity : ComponentActivity() {
                 val commandType = if (cmd.type == "start") "play" else cmd.type
 
                 when (commandType) {
-                    "sync_now" -> syncManifest()
+                    "sync_now" -> syncManifest(force = true)
                     "clear_cache" -> {
                         cacheManager.clearAll()
                         MediaCacheManager.clear()
@@ -1016,6 +1077,9 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         try {
+            if (::wifiAutoConnector.isInitialized) {
+                wifiAutoConnector.stopWatchdog()
+            }
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             networkCallback?.let { cm.unregisterNetworkCallback(it) }
         } catch (_: Exception) {

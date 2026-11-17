@@ -11,7 +11,7 @@ export const ANDROID_APK_URL =
   process.env.NEXT_PUBLIC_ANDROID_APK_URL ||
   "https://adscreen-web.vercel.app/downloads/adscreen-player-latest.apk";
 
-export const ANDROID_APP_VERSION = "1.3.1";
-export const ANDROID_APP_VERSION_CODE = 7;
+export const ANDROID_APP_VERSION = "1.3.2";
+export const ANDROID_APP_VERSION_CODE = 8;
 export const ANDROID_APK_SIZE = "~3.7 MB";
 export const ANDROID_MIN_VERSION = "Android 7.0+";

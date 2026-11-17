@@ -53,10 +53,10 @@ const highlights = [
 ];
 
 const releaseNotes = [
-  "New Live Scrolling Ticker Bar: enable per-screen announcements from /client with custom text, color presets, speed, and Selected/All screen targeting.",
-  "Ticker settings sync to devices in real time and are cached offline in the Android player so messages keep showing without network access.",
-  "Smooth bottom marquee overlay (~54dp) renders alongside video and image playback without interrupting the TextureView media loop.",
-  "Includes the v1.3.0 secure OTA, Device Owner kiosk, and platform hardening foundation for reliable standee operation.",
+  "Automatic Wi-Fi recovery: on boot and every 15 seconds without a validated internet connection, the player re-enables Wi-Fi (including a Device Owner shell fallback) and reconnects to known networks so screens come back online unattended.",
+  "Instant multi-screen clock re-sync: the moment Android reports validated internet, the player fetches an uncached manifest and recalculates serverClockOffsetMs so every screen jumps back to the exact shared positionInLoopMs within about two seconds.",
+  "Boot receiver now handles BOOT_COMPLETED, LOCKED_BOOT_COMPLETED, and vendor QUICKBOOT_POWERON events to launch playback immediately after power restoration.",
+  "Includes the Live Scrolling Ticker Bar, v1.3.0 secure silent OTA, Device Owner kiosk, and platform hardening foundation for reliable standee operation.",
 ];
 const setupSteps = [
   {
