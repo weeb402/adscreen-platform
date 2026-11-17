@@ -44,6 +44,12 @@ captures/
 *.apk
 *.aab
 
+# Multi-version release archive APKs are committed intentionally so every
+# version stays permanently downloadable from /downloads/releases/.
+!apps/web/public/downloads/releases/*.apk
+!apps/web/public/downloads/adscreen-player-latest.apk
+!apps/web/public/app-debug.apk
+
 # IDEs & OS
 .idea/
 .vscode/

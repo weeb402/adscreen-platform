@@ -4,41 +4,50 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Cpu,
   Download,
   KeyRound,
   Maximize,
   Monitor,
   Play,
-  Power,
+  RefreshCw,
   Settings2,
   ShieldCheck,
   Smartphone,
+  Wifi,
   WifiOff,
 } from "lucide-react";
 import {
-  ANDROID_APK_SIZE,
   ANDROID_APK_URL,
-  ANDROID_APP_VERSION,
   ANDROID_MIN_VERSION,
   APP_NAME,
 } from "@/lib/constants";
+import {
+  LATEST_ANDROID_RELEASE,
+  formatBytes,
+  formatReleaseDate,
+} from "@/lib/releases";
+import { CopyShaButton } from "./CopyShaButton";
+import { ReleaseArchive } from "./ReleaseArchive";
+
+const latest = LATEST_ANDROID_RELEASE;
 
 export const metadata: Metadata = {
-  title: `Download Android Player v${ANDROID_APP_VERSION} | ${APP_NAME}`,
+  title: `Download Android Player v${latest.version} | ${APP_NAME}`,
   description:
-    "Sideload the AdScreen Android player APK. Auto-starts on power, caches media for offline playback, and keeps the screen awake in full-screen kiosk mode.",
+    "Sideload the AdScreen Android player APK. Auto-recovers Wi-Fi after power cuts, re-syncs multi-screen clocks in under 2 seconds, caches media for offline playback, and stays awake in full-screen kiosk mode.",
 };
 
 const highlights = [
   {
-    icon: Monitor,
-    title: "Live ticker bar",
-    body: "Show a smooth scrolling announcement bar at the bottom of any standee with custom text, colors, speed, and instant client portal updates.",
+    icon: Wifi,
+    title: "Automatic Wi-Fi recovery",
+    body: "On boot and every 15 seconds while offline, the player re-enables Wi-Fi, uses a Device Owner shell fallback, and reconnects saved networks so unattended screens come back online.",
   },
   {
-    icon: Power,
-    title: "Auto-start on power",
-    body: "The player launches itself as soon as the standee boots so screens recover automatically after a power cut or reboot.",
+    icon: RefreshCw,
+    title: "Sub-2s clock re-sync",
+    body: "The moment validated internet returns, every standee fetches an uncached manifest and jumps back to the exact shared positionInLoopMs across all screens.",
   },
   {
     icon: WifiOff,
@@ -52,12 +61,6 @@ const highlights = [
   },
 ];
 
-const releaseNotes = [
-  "Automatic Wi-Fi recovery: on boot and every 15 seconds without a validated internet connection, the player re-enables Wi-Fi (including a Device Owner shell fallback) and reconnects to known networks so screens come back online unattended.",
-  "Instant multi-screen clock re-sync: the moment Android reports validated internet, the player fetches an uncached manifest and recalculates serverClockOffsetMs so every screen jumps back to the exact shared positionInLoopMs within about two seconds.",
-  "Boot receiver now handles BOOT_COMPLETED, LOCKED_BOOT_COMPLETED, and vendor QUICKBOOT_POWERON events to launch playback immediately after power restoration.",
-  "Includes the Live Scrolling Ticker Bar, v1.3.0 secure silent OTA, Device Owner kiosk, and platform hardening foundation for reliable standee operation.",
-];
 const setupSteps = [
   {
     icon: ShieldCheck,
@@ -67,7 +70,7 @@ const setupSteps = [
   {
     icon: Download,
     title: "Install the APK",
-    body: `Download adscreen-player-latest.apk (v${ANDROID_APP_VERSION}), open it from Downloads, and tap Install.`,
+    body: `Download adscreen-player-latest.apk (v${latest.version}), open it from Downloads, and tap Install.`,
   },
   {
     icon: KeyRound,
@@ -115,7 +118,7 @@ export default function DownloadPage() {
         <section className="overflow-hidden rounded-[2rem] border border-white/10 bg-gradient-to-br from-[#160507] via-[#0B1020] to-[#0B1020] p-6 sm:p-10">
           <span className="inline-flex items-center gap-2 rounded-full border border-[#D60002]/30 bg-[#D60002]/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.2em] text-red-200">
             <Smartphone className="h-3.5 w-3.5" />
-            Android player · v{ANDROID_APP_VERSION}
+            Android player · v{latest.version}
           </span>
 
           <h1 className="mt-5 font-headline text-4xl font-black uppercase leading-[0.95] tracking-tight text-white sm:text-5xl">
@@ -136,7 +139,7 @@ export default function DownloadPage() {
               className="inline-flex items-center justify-center gap-2 rounded-full bg-[#D60002] px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-red-900/30 transition hover:-translate-y-0.5 hover:bg-[#b00002]"
             >
               <Download className="h-4 w-4" />
-              Download APK v{ANDROID_APP_VERSION}
+              Download Latest Recommended (v{latest.version})
             </a>
             <Link
               href="/player"
@@ -147,27 +150,57 @@ export default function DownloadPage() {
             </Link>
           </div>
 
+          <div className="mt-6 flex items-start gap-2.5 rounded-2xl border border-[#D60002]/20 bg-[#D60002]/5 p-4">
+            <Cpu className="mt-0.5 h-4 w-4 shrink-0 text-[#ff5a5c]" />
+            <p className="text-xs leading-relaxed text-slate-300">
+              <span className="font-black uppercase tracking-wider text-red-200">
+                Best for:
+              </span>{" "}
+              {latest.bestFor}
+            </p>
+          </div>
+
           <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-              v{ANDROID_APP_VERSION}
+              v{latest.version} · code {latest.versionCode}
             </span>
             <span className="h-1 w-1 rounded-full bg-slate-600" />
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-              {ANDROID_APK_SIZE} APK
+              {formatBytes(latest.sizeBytes)} APK
             </span>
             <span className="h-1 w-1 rounded-full bg-slate-600" />
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
               {ANDROID_MIN_VERSION}
             </span>
+            <span className="h-1 w-1 rounded-full bg-slate-600" />
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+              Released {formatReleaseDate(latest.releaseDate)}
+            </span>
+          </div>
+
+          <div className="mt-6 flex flex-col gap-2.5 rounded-2xl border border-white/10 bg-black/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">
+                SHA-256 checksum
+              </p>
+              <code className="mt-1 block break-all font-mono text-[10px] leading-relaxed text-slate-400">
+                {latest.sha256}
+              </code>
+            </div>
+            <CopyShaButton
+              sha256={latest.sha256}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-[11px] font-bold text-slate-200 transition hover:border-white/30 hover:bg-white/10"
+            />
           </div>
         </section>
 
         <section className="mt-8">
           <h2 className="font-headline text-2xl font-black uppercase tracking-tight text-white">
-            New in v{ANDROID_APP_VERSION}
+            New in v{latest.version}
           </h2>
           <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {highlights.map((item) => (
@@ -190,11 +223,16 @@ export default function DownloadPage() {
         </section>
 
         <section className="mt-8 rounded-3xl border border-white/10 bg-gradient-to-br from-[#160507] via-[#0B1020] to-[#0B1020] p-6 sm:p-8">
-          <h2 className="font-headline text-2xl font-black uppercase tracking-tight text-white">
-            What&apos;s new in v{ANDROID_APP_VERSION}
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-headline text-2xl font-black uppercase tracking-tight text-white">
+              What&apos;s new in v{latest.version}
+            </h2>
+            <span className="rounded-full border border-white/10 bg-black/30 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              {latest.buildType}
+            </span>
+          </div>
           <ul className="mt-5 space-y-3">
-            {releaseNotes.map((note) => (
+            {latest.highlights.map((note) => (
               <li key={note} className="flex items-start gap-2.5 text-sm leading-relaxed text-slate-300">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                 {note}
@@ -203,7 +241,9 @@ export default function DownloadPage() {
           </ul>
         </section>
 
-        <section className="mt-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
+        <ReleaseArchive />
+
+        <section className="mt-10 rounded-3xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-headline text-2xl font-black uppercase tracking-tight text-white">
               Standee setup

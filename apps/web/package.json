@@ -11,6 +11,8 @@
     "test:media": "node --experimental-strip-types tests/media_validation_test.mjs",
     "test:device": "node --experimental-strip-types tests/device_api_test.mjs",
     "test": "npm run test:media && npm run test:device",
+    "releases:archive": "node scripts/archive-release.mjs",
+    "releases:sync": "node --experimental-strip-types scripts/sync-release-metadata.mjs",
     "seed:admin": "node scripts/seed-admin.mjs"
   },
   "dependencies": {
