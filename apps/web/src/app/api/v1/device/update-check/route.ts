@@ -12,10 +12,10 @@ const PUBLISHED_ANDROID_RELEASE = {
   version_code: 8,
   version_name: "1.3.2",
   download_url: "https://adscreen-web.vercel.app/downloads/adscreen-player-latest.apk",
-  sha256_checksum: "PENDING",
-  size_bytes: 0,
+  sha256_checksum: "fc579daeddfac31dd405db9961fcff0b067bccb193a0b2b0405c3b0f0a327d32",
+  size_bytes: 3842732,
   mandatory: false,
-  published_at: "2026-11-17T00:00:00.000Z",
+  published_at: "2026-11-17T06:35:00.000Z",
 } as const;
 
 function parseVersionCode(value: unknown) {
