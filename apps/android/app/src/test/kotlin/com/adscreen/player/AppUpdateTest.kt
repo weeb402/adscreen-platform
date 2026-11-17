@@ -51,6 +51,34 @@ class AppUpdateTest {
     }
 
     @Test
+    fun testResolveUpdateRejectsEqualAndOlderPublishedManifests() {
+        val manager = AppUpdateManager(java.io.File("build/tmp-update-check"))
+        val payload = """{"version":"9.9.9","versionCode":CODE,"android":{"downloadUrl":"https://example.com/a.apk"}}"""
+
+        assertNull(
+            "A manifest for the installed code must never become an update",
+            manager.resolveUpdate(
+                json.decodeFromString<LatestManifest>(payload.replace("CODE", "9")),
+                9
+            )
+        )
+        assertNull(
+            "An older manifest must never become an update",
+            manager.resolveUpdate(
+                json.decodeFromString<LatestManifest>(payload.replace("CODE", "8")),
+                9
+            )
+        )
+        assertNull(
+            "A malformed zero version must never become an update",
+            manager.resolveUpdate(
+                json.decodeFromString<LatestManifest>(payload.replace("CODE", "0")),
+                9
+            )
+        )
+    }
+
+    @Test
     fun testMissingVersionCodeNeverTriggersUpdate() {
         val payload = """{"version":"1.2.0","android":{"downloadUrl":"https://example.com/a.apk"}}"""
         val manifest = json.decodeFromString<LatestManifest>(payload)

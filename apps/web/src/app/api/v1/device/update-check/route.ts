@@ -9,18 +9,49 @@ type UpdateRequest = {
 };
 
 const PUBLISHED_ANDROID_RELEASE = {
-  version_code: 8,
-  version_name: "1.3.2",
+  version_code: 9,
+  version_name: "1.3.3",
   download_url: "https://adscreen-web.vercel.app/downloads/adscreen-player-latest.apk",
-  sha256_checksum: "fc579daeddfac31dd405db9961fcff0b067bccb193a0b2b0405c3b0f0a327d32",
-  size_bytes: 3842732,
+  // Updated from the signed CI artifact before release publication.
+  sha256_checksum: "PENDING_V133_SHA256",
+  size_bytes: 0,
   mandatory: false,
-  published_at: "2026-11-17T06:35:00.000Z",
+  published_at: "2026-11-17T12:00:00.000Z",
 } as const;
 
 function parseVersionCode(value: unknown) {
   const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+}
+
+function noUpdate(platform: string, currentVersionCode: number) {
+  return {
+    update_available: false as const,
+    platform,
+    current_version_code: currentVersionCode,
+  };
+}
+
+function publishedReleaseUpdate(platform: string, currentVersionCode: number) {
+  const release = PUBLISHED_ANDROID_RELEASE;
+  // Strict numeric gate: equal or older builds never receive an update.
+  if (platform !== "android" || !(release.version_code > currentVersionCode)) {
+    return noUpdate(platform, currentVersionCode);
+  }
+  return {
+    update_available: true as const,
+    platform,
+    current_version_code: currentVersionCode,
+    release: {
+      version_code: release.version_code,
+      version_name: release.version_name,
+      download_url: release.download_url,
+      sha256_checksum: release.sha256_checksum,
+      size_bytes: release.size_bytes,
+      mandatory: release.mandatory,
+      published_at: release.published_at,
+    },
+  };
 }
 
 async function checkForUpdate(platformInput: unknown, versionInput: unknown) {
@@ -31,7 +62,7 @@ async function checkForUpdate(platformInput: unknown, versionInput: unknown) {
   const { data: release, error } = await admin
     .from("app_releases")
     .select(
-      "version_code, version_name, download_url, sha256_checksum, mandatory, created_at"
+      "version_code, version_name, download_url, sha256_checksum, size_bytes, mandatory, created_at"
     )
     .eq("platform", platform)
     .gt("version_code", currentVersionCode)
@@ -39,64 +70,26 @@ async function checkForUpdate(platformInput: unknown, versionInput: unknown) {
     .limit(1)
     .maybeSingle();
 
-  if (error) {
-    // Fallback to the published signed Android release if DB is unavailable.
-    if (platform === "android" && PUBLISHED_ANDROID_RELEASE.version_code > currentVersionCode) {
-      return {
-        update_available: true,
-        platform,
-        current_version_code: currentVersionCode,
-        release: {
-          version_code: PUBLISHED_ANDROID_RELEASE.version_code,
-          version_name: PUBLISHED_ANDROID_RELEASE.version_name,
-          download_url: PUBLISHED_ANDROID_RELEASE.download_url,
-          sha256_checksum: PUBLISHED_ANDROID_RELEASE.sha256_checksum,
-          size_bytes: PUBLISHED_ANDROID_RELEASE.size_bytes,
-          mandatory: PUBLISHED_ANDROID_RELEASE.mandatory,
-          published_at: PUBLISHED_ANDROID_RELEASE.published_at,
-        },
-      };
-    }
-    return {
-      update_available: false,
-      platform,
-      current_version_code: currentVersionCode,
-    };
-  }
+  if (error) return publishedReleaseUpdate(platform, currentVersionCode);
+  if (!release) return publishedReleaseUpdate(platform, currentVersionCode);
 
-  if (!release) {
-    if (platform === "android" && PUBLISHED_ANDROID_RELEASE.version_code > currentVersionCode) {
-      return {
-        update_available: true,
-        platform,
-        current_version_code: currentVersionCode,
-        release: {
-          version_code: PUBLISHED_ANDROID_RELEASE.version_code,
-          version_name: PUBLISHED_ANDROID_RELEASE.version_name,
-          download_url: PUBLISHED_ANDROID_RELEASE.download_url,
-          sha256_checksum: PUBLISHED_ANDROID_RELEASE.sha256_checksum,
-          size_bytes: PUBLISHED_ANDROID_RELEASE.size_bytes,
-          mandatory: PUBLISHED_ANDROID_RELEASE.mandatory,
-          published_at: PUBLISHED_ANDROID_RELEASE.published_at,
-        },
-      };
-    }
-    return {
-      update_available: false,
-      platform,
-      current_version_code: currentVersionCode,
-    };
+  // Second strict check protects against a bad DB row (e.g. a version string
+  // accidentally written as a number or a row equal to the installed build).
+  const remoteCode = Number(release.version_code);
+  if (!Number.isFinite(remoteCode) || !(remoteCode > currentVersionCode)) {
+    return publishedReleaseUpdate(platform, currentVersionCode);
   }
 
   return {
-    update_available: true,
+    update_available: true as const,
     platform,
     current_version_code: currentVersionCode,
     release: {
-      version_code: release.version_code,
+      version_code: remoteCode,
       version_name: release.version_name,
       download_url: release.download_url,
       sha256_checksum: release.sha256_checksum,
+      size_bytes: release.size_bytes ?? 0,
       mandatory: Boolean(release.mandatory),
       published_at: release.created_at,
     },

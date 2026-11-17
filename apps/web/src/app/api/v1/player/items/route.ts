@@ -2,12 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient as createServerUserClient } from "@/lib/supabase/server";
 import { verifyDeviceToken } from "@/lib/device/auth";
-import { defaultStorageProvider } from "@/lib/storage/provider";
-import { getSyncMetaFromHardwareInfo, getTickerFromHardwareInfo } from "@/lib/media/client-ads";
+import {
+  resolveManifestForDevice,
+  signManifestItems,
+  toEpochMs,
+  type ManifestItem,
+} from "@/lib/player/manifest";
 
 export const dynamic = "force-dynamic";
 
-interface PlayerItem {
+type PlayerItem = {
   id: string;
   title: string;
   type: "image" | "video" | "website";
@@ -17,12 +21,28 @@ interface PlayerItem {
   duration_ms?: number;
   fit_mode?: "contain" | "cover";
   order_index?: number;
-}
+  state: "playing";
+};
 
-function toEpochMs(value: string | null | undefined): number | null {
-  if (!value) return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
+function toPlayerItem(item: ManifestItem, index: number): PlayerItem | null {
+  if (!item.url) return null;
+  const type = item.type === "video" ? "video" : "image";
+  const durationMs =
+    typeof item.duration_ms === "number" && item.duration_ms > 0
+      ? Math.round(item.duration_ms)
+      : 10_000;
+
+  return {
+    id: item.media_id || item.id || `item-${index}`,
+    title: item.title || "Ad",
+    type,
+    url: item.url,
+    durationSeconds: Math.max(1, Math.round(durationMs / 1000)),
+    duration_ms: durationMs,
+    fit_mode: item.fit_mode === "cover" ? "cover" : "contain",
+    order_index: typeof item.order_index === "number" ? item.order_index : index,
+    state: "playing",
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -33,11 +53,7 @@ export async function GET(req: NextRequest) {
     let orgId: string | null = null;
     let orgName = "AdScreen Network";
     let deviceName = "Standee Display";
-    let isPaused = false;
-    let kioskDesired = true;
     let targetDeviceId: string | null = null;
-    let targetGroupId: string | null = null;
-    let hardwareInfo: unknown = null;
 
     if (authHeader && authHeader.startsWith("Bearer ")) {
       const authResult = await verifyDeviceToken(req);
@@ -51,31 +67,9 @@ export async function GET(req: NextRequest) {
           { status: authResult.error.status }
         );
       }
-
       targetDeviceId = authResult.device.id;
       orgId = authResult.device.org_id;
       deviceName = authResult.device.name || "Standee Screen";
-
-      const { data: devRecord } = await adminSupabase
-        .from("devices")
-        .select("id, name, paused, kiosk_desired, group_id, hardware_info")
-        .eq("id", targetDeviceId)
-        .eq("org_id", orgId)
-        .single();
-
-      if (devRecord) {
-        isPaused = !!devRecord.paused;
-        kioskDesired = devRecord.kiosk_desired !== false;
-        targetGroupId = devRecord.group_id;
-        hardwareInfo = devRecord.hardware_info ?? hardwareInfo;
-      }
-
-      const { data: orgData } = await adminSupabase
-        .from("organizations")
-        .select("name")
-        .eq("id", orgId)
-        .maybeSingle();
-      if (orgData?.name) orgName = orgData.name;
     } else {
       const userSupabase = await createServerUserClient();
       const {
@@ -101,7 +95,7 @@ export async function GET(req: NextRequest) {
         .limit(1)
         .maybeSingle();
 
-      if (!member) {
+      if (!member?.org_id) {
         return NextResponse.json(
           {
             error: "NO_ORGANIZATION",
@@ -116,191 +110,107 @@ export async function GET(req: NextRequest) {
       orgName =
         (member.organizations as { name?: string } | null)?.name || orgName;
 
-      // Preview: if a specific device is requested, honor its assignment.
       const requestedDeviceId = req.nextUrl.searchParams.get("device_id");
       if (requestedDeviceId) {
         const { data: devRecord } = await adminSupabase
           .from("devices")
-          .select("id, name, paused, kiosk_desired, group_id, hardware_info")
+          .select("id, name")
           .eq("id", requestedDeviceId)
           .eq("org_id", orgId)
           .maybeSingle();
         if (devRecord) {
           targetDeviceId = devRecord.id;
           deviceName = devRecord.name || deviceName;
-          isPaused = !!devRecord.paused;
-          kioskDesired = devRecord.kiosk_desired !== false;
-          targetGroupId = devRecord.group_id;
-          hardwareInfo = devRecord.hardware_info;
         }
-      }
-    }
-
-    // Resolve playlist strictly per-device: active campaign targeting device/group,
-    // else device fallback playlist. No org-wide latest/raw-media fallbacks.
-    let targetPlaylistId: string | null = null;
-    const nowIso = new Date().toISOString();
-
-    if (targetDeviceId) {
-      const { data: campaignAssigns } = await adminSupabase
-        .from("campaign_assignments")
-        .select(
-          "campaign_id, campaigns(id, playlist_id, status, starts_at, ends_at)"
-        )
-        .or(
-          `device_id.eq.${targetDeviceId}${
-            targetGroupId ? `,group_id.eq.${targetGroupId}` : ""
-          }`
-        )
-        .order("created_at", { ascending: false });
-
-      if (campaignAssigns && campaignAssigns.length > 0) {
-        for (const assign of campaignAssigns) {
-          const camp = assign.campaigns as unknown as {
-            id: string;
-            playlist_id: string;
-            status: string;
-            starts_at: string;
-            ends_at?: string | null;
-          } | null;
-          if (
-            camp &&
-            camp.status === "active" &&
-            camp.starts_at <= nowIso &&
-            (!camp.ends_at || camp.ends_at >= nowIso)
-          ) {
-            targetPlaylistId = camp.playlist_id;
-            break;
-          }
-        }
-      }
-
-      if (!targetPlaylistId) {
-        const { data: fallback } = await adminSupabase
-          .from("device_fallback_playlists")
-          .select("playlist_id")
-          .eq("device_id", targetDeviceId)
+      } else {
+        // Preview without an explicit screen: use the first screen in the org
+        // so the resolver still supplies the exact per-device playlist.
+        const { data: firstDevice } = await adminSupabase
+          .from("devices")
+          .select("id, name")
+          .eq("org_id", orgId)
+          .order("created_at", { ascending: true })
+          .limit(1)
           .maybeSingle();
-        if (fallback?.playlist_id) targetPlaylistId = fallback.playlist_id;
-      }
-    }
-
-    const resolvedItems: PlayerItem[] = [];
-
-    if (targetPlaylistId) {
-      const { data: playlistItems } = await adminSupabase
-        .from("playlist_items")
-        .select(
-          `
-          id,
-          position,
-          duration_seconds,
-          fit,
-          transition,
-          media_assets (
-            id,
-            title,
-            type,
-            storage_path,
-            url,
-            duration_ms,
-            mime_type
-          )
-        `
-        )
-        .eq("playlist_id", targetPlaylistId)
-        .order("position", { ascending: true });
-
-      if (playlistItems && playlistItems.length > 0) {
-        for (let index = 0; index < playlistItems.length; index++) {
-          const item = playlistItems[index] as any;
-          const asset = item.media_assets as {
-            id: string;
-            title: string;
-            type: string;
-            storage_path?: string | null;
-            url?: string | null;
-            duration_ms?: number | null;
-          } | null;
-          if (!asset) continue;
-
-          let finalUrl = asset.url as string | null | undefined;
-          if (asset.storage_path) {
-            const publicUrl = defaultStorageProvider.getPublicDownloadUrl(
-              asset.storage_path
-            );
-            if (publicUrl) {
-              finalUrl = publicUrl;
-            } else {
-              try {
-                finalUrl = await defaultStorageProvider.getSignedDownloadUrl(
-                  asset.storage_path,
-                  3600
-                );
-              } catch (e) {
-                console.warn(
-                  `Failed to sign download URL for asset ${asset.id}:`,
-                  e
-                );
-                continue;
-              }
-            }
-          }
-          if (!finalUrl) continue;
-
-          const durationSec =
-            item.duration_seconds ||
-            (asset.duration_ms
-              ? Math.round(asset.duration_ms / 1000)
-              : asset.type === "video"
-              ? 15
-              : 10);
-          const dur = durationSec > 0 ? durationSec : 10;
-
-          resolvedItems.push({
-            id: asset.id,
-            title: asset.title,
-            type: asset.type === "video" ? "video" : "image",
-            url: finalUrl,
-            durationSeconds: dur,
-            duration_ms: dur * 1000,
-            fit_mode: item.fit === "cover" ? "cover" : "contain",
-            order_index: index,
-          });
+        if (firstDevice) {
+          targetDeviceId = firstDevice.id;
+          deviceName = firstDevice.name || deviceName;
         }
       }
     }
 
-    const syncMeta = getSyncMetaFromHardwareInfo(hardwareInfo);
-    const ticker = getTickerFromHardwareInfo(hardwareInfo);
-
-    if (resolvedItems.length === 0) {
+    if (!targetDeviceId) {
       return NextResponse.json({
         mode: "idle",
-        isPaused,
-        kioskDesired,
+        isPaused: false,
+        kioskDesired: false,
         orgName,
         deviceName,
         items: [],
+        state: "idle",
         server_now_ms: Date.now(),
-        sync_group_id: syncMeta.syncGroupId,
-        playlist_started_at_ms: toEpochMs(syncMeta.playlistStartedAt),
-        ticker,
         message: "Screen connected and waiting for ads.",
       });
     }
 
+    const { data: orgData } = await adminSupabase
+      .from("organizations")
+      .select("name")
+      .eq("id", orgId)
+      .maybeSingle();
+    if (orgData?.name) orgName = orgData.name;
+
+    const resolved = await resolveManifestForDevice(targetDeviceId, orgId);
+    const { manifest, syncMeta, ticker } = resolved;
+
+    if (manifest.error) {
+      return NextResponse.json(
+        {
+          error: manifest.error.code || "MANIFEST_ERROR",
+          message: manifest.error.message || "Manifest error",
+          items: [],
+        },
+        { status: 400 }
+      );
+    }
+
+    if (manifest.device_id && manifest.device_id !== targetDeviceId) {
+      return NextResponse.json(
+        {
+          error: "FORBIDDEN",
+          message: "Manifest does not belong to this device",
+          items: [],
+        },
+        { status: 403 }
+      );
+    }
+
+    const signed = await signManifestItems(manifest.items || []);
+    const items = signed
+      .map((item, index) => toPlayerItem(item, index))
+      .filter((item): item is PlayerItem => item !== null);
+
+    const isPaused = Boolean(manifest.paused);
+    const kioskDesired = manifest.kiosk_desired !== false;
+    const state = isPaused ? "paused" : kioskDesired ? "playing" : "idle";
+
     return NextResponse.json({
-      mode: isPaused ? "paused" : !kioskDesired ? "idle" : "live",
+      mode: state === "playing" ? "live" : state,
+      state,
       isPaused,
       kioskDesired,
       orgName,
       deviceName,
-      items: resolvedItems,
+      device_id: targetDeviceId,
+      campaign_id: manifest.campaign_id ?? null,
+      playlist_id: manifest.playlist_id ?? null,
+      items,
+      item_count: items.length,
       server_now_ms: Date.now(),
       sync_group_id: syncMeta.syncGroupId,
       playlist_started_at_ms: toEpochMs(syncMeta.playlistStartedAt),
       ticker,
+      message: items.length === 0 ? "Screen connected and waiting for ads." : undefined,
     });
   } catch (err: unknown) {
     console.error("Player items API error:", err);

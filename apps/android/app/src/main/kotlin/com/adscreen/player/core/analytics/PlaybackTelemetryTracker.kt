@@ -1,0 +1,305 @@
+package com.adscreen.player.core.analytics
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.SystemClock
+import com.adscreen.player.core.util.nowIso8601
+import com.adscreen.player.data.api.DeviceApiClient
+import com.adscreen.player.data.api.DeviceUnpairedException
+import com.adscreen.player.data.model.ImpressionEvent
+import com.adscreen.player.data.model.ManifestItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+private const val FLUSH_INTERVAL_MS = 30_000L
+private const val RUNTIME_TICK_MS = 10_000L
+private const val MAX_BATCH_SIZE = 100
+
+/**
+ * Device credentials needed to upload an impression batch. Kept as a callback
+ * so the tracker never holds a stale secret after re-pairing.
+ */
+data class TelemetryCredentials(
+    val serverUrl: String,
+    val deviceId: String,
+    val deviceSecret: String
+)
+
+/** Serializable on-disk queue. Written atomically after every state change. */
+@Serializable
+private data class PersistedTelemetry(
+    val events: List<ImpressionEvent> = emptyList(),
+    val total_screen_runtime_ms: Long = 0L,
+    val creative_play_counts: Map<String, Int> = emptyMap()
+)
+
+/** One ad play currently rendering. Active time is supplied by PlayerItemView. */
+class ImpressionSession internal constructor(
+    val eventId: String,
+    val startedAt: String
+) {
+    private val activeMs = AtomicLong(0L)
+
+    internal fun addActiveTime(deltaMs: Long) {
+        if (deltaMs > 0L) activeMs.addAndGet(deltaMs)
+    }
+
+    internal fun consumeActiveMs(): Long = activeMs.get().coerceAtLeast(0L)
+}
+
+/**
+ * v1.3.3 Proof-of-Play tracker.
+ *
+ * Every completed ad play is written to filesDir/pending_impressions.json via
+ * atomic tmp-file + rename before any network call, so power cuts and long
+ * offline periods lose zero data. Batches of at most 100 events are flushed
+ * every 30 seconds and immediately when a NET_CAPABILITY_VALIDATED network
+ * appears. The server deduplicates by event_id, making retries safe.
+ */
+class PlaybackTelemetryTracker(
+    context: Context,
+    private val apiClient: DeviceApiClient,
+    private val credentials: suspend () -> TelemetryCredentials?,
+    private val isOnline: () -> Boolean
+) {
+    private val appContext = context.applicationContext
+    private val queueFile = File(appContext.filesDir, "pending_impressions.json")
+    private val tempFile = File(appContext.filesDir, "pending_impressions.json.tmp")
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val stateMutex = Mutex()
+    private val flushMutex = Mutex()
+    private var state = PersistedTelemetry()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastRuntimeTickMs = SystemClock.elapsedRealtime()
+    private var scope: CoroutineScope? = null
+    private var flushJob: Job? = null
+    private var runtimeJob: Job? = null
+
+    init {
+        load()
+    }
+
+    private fun load() {
+        if (!queueFile.exists()) return
+        try {
+            state = json.decodeFromString<PersistedTelemetry>(queueFile.readText())
+        } catch (_: Exception) {
+            // Never let a truncated file block playback. Quarantine it and
+            // start fresh; acknowledged events are still safe on the server.
+            try {
+                queueFile.renameTo(File(appContext.filesDir, "pending_impressions.json.corrupt"))
+            } catch (_: Exception) {
+            }
+            state = PersistedTelemetry()
+            persistLocked()
+        }
+    }
+
+    /** Atomic durable write. Must be called while holding stateMutex. */
+    private fun persistLocked() {
+        try {
+            FileOutputStream(tempFile).use { out ->
+                out.write(json.encodeToString(state).toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            if (!tempFile.renameTo(queueFile)) {
+                queueFile.delete()
+                tempFile.renameTo(queueFile)
+            }
+        } catch (_: Exception) {
+            // In-memory state remains authoritative; the next write retries.
+        }
+    }
+
+    /** Starts the 30s flush loop, screen-runtime counter and network trigger. */
+    fun start(coroutineScope: CoroutineScope) {
+        if (flushJob?.isActive == true) return
+        scope = coroutineScope
+
+        flushJob = coroutineScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(FLUSH_INTERVAL_MS)
+                flush()
+            }
+        }
+
+        runtimeJob = coroutineScope.launch(Dispatchers.IO) {
+            lastRuntimeTickMs = SystemClock.elapsedRealtime()
+            while (isActive) {
+                delay(RUNTIME_TICK_MS)
+                val now = SystemClock.elapsedRealtime()
+                val delta = now - lastRuntimeTickMs
+                lastRuntimeTickMs = now
+                if (delta > 0L) {
+                    stateMutex.withLock {
+                        state = state.copy(
+                            total_screen_runtime_ms = state.total_screen_runtime_ms + delta
+                        )
+                        persistLocked()
+                    }
+                }
+            }
+        }
+
+        registerValidatedNetworkTrigger(coroutineScope)
+    }
+
+    private fun registerValidatedNetworkTrigger(coroutineScope: CoroutineScope) {
+        try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    coroutineScope.launch(Dispatchers.IO) { flush() }
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities
+                ) {
+                    if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                        coroutineScope.launch(Dispatchers.IO) { flush() }
+                    }
+                }
+            }
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+            // The periodic 30s flush still covers this case.
+        }
+    }
+
+    /** Opens a new play session. Call once per composable item instance. */
+    fun beginImpression(item: ManifestItem): ImpressionSession {
+        return ImpressionSession(
+            eventId = UUID.randomUUID().toString(),
+            startedAt = nowIso8601()
+        )
+    }
+
+    /** Records active rendered time. Video callers gate this on READY+playing. */
+    fun addActiveTime(session: ImpressionSession, deltaMs: Long) {
+        session.addActiveTime(deltaMs)
+    }
+
+    /**
+     * Finalizes one ad play and persists it immediately, before any upload is
+     * attempted. Safe to call more than once: event_id deduplication drops
+     * duplicate records in memory and on the server.
+     */
+    suspend fun completeImpression(
+        session: ImpressionSession,
+        item: ManifestItem,
+        durationMs: Long,
+        deviceOnlineDuringPlay: Boolean
+    ) {
+        val mediaId = item.mediaId.ifBlank { item.id }.ifBlank { "unknown" }
+        val endedAt = nowIso8601()
+        val activeMs = session.consumeActiveMs().coerceAtMost(durationMs.coerceAtLeast(0L))
+        // A skipped/unrendered asset is not a verified impression.
+        if (activeMs <= 0L) return
+
+        stateMutex.withLock {
+            if (state.events.any { it.eventId == session.eventId }) return@withLock
+            val playCount = (state.creative_play_counts[mediaId] ?: 0) + 1
+            val event = ImpressionEvent(
+                eventId = session.eventId,
+                mediaId = mediaId,
+                mediaTitle = item.title,
+                mediaType = item.type,
+                startedAt = session.startedAt,
+                endedAt = endedAt,
+                durationMs = durationMs,
+                actualPlayMs = activeMs,
+                deviceOnlineDuringPlay = deviceOnlineDuringPlay,
+                totalScreenRuntimeMs = state.total_screen_runtime_ms,
+                playCount = playCount
+            )
+            state = state.copy(
+                events = state.events + event,
+                creative_play_counts = state.creative_play_counts + (mediaId to playCount)
+            )
+            persistLocked()
+        }
+
+        if (deviceOnlineDuringPlay || isOnline()) flush()
+    }
+
+    /** Uploads the oldest batch. Acknowledged events are removed; the rest retry. */
+    suspend fun flush() {
+        if (!isOnline() || !flushMutex.tryLock()) return
+        try {
+            val creds = credentials() ?: return
+            val batch: List<ImpressionEvent> = stateMutex.withLock { state.events.take(MAX_BATCH_SIZE) }
+            if (batch.isEmpty()) return
+
+            val result = apiClient.sendImpressions(
+                creds.serverUrl,
+                creds.deviceId,
+                creds.deviceSecret,
+                batch
+            )
+            val failure = result.exceptionOrNull()
+            if (failure != null) {
+                // Keep everything queued. A 401 means the screen was
+                // unpaired; PlayerActivity handles re-pairing separately.
+                if (failure is DeviceUnpairedException) return
+            } else {
+                val accepted = result.getOrNull()?.acceptedEventIds?.toSet().orEmpty()
+                val acknowledged = if (accepted.isEmpty()) batch.map { it.eventId } else accepted
+                stateMutex.withLock {
+                    state = state.copy(
+                        events = state.events.filterNot { it.eventId in acknowledged }
+                    )
+                    persistLocked()
+                }
+            }
+        } finally {
+            flushMutex.unlock()
+        }
+    }
+
+    /** Snapshot of current network validity, used for impression metadata. */
+    fun isDeviceOnline(): Boolean = isOnline()
+
+    /** Current durable queue size, exposed for diagnostics/tests. */
+    suspend fun pendingCount(): Int = stateMutex.withLock { state.events.size }
+
+    fun stop() {
+        flushJob?.cancel()
+        runtimeJob?.cancel()
+        flushJob = null
+        runtimeJob = null
+        scope = null
+        try {
+            networkCallback?.let {
+                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                cm.unregisterNetworkCallback(it)
+            }
+        } catch (_: Exception) {
+        } finally {
+            networkCallback = null
+        }
+    }
+}

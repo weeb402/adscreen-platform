@@ -227,6 +227,56 @@ class DeviceApiClient(
         }
     }
 
+    /**
+     * v1.3.3 Proof-of-Play ingestion. The server deduplicates by event_id, so
+     * a retry after a timeout is safe and never double-counts an impression.
+     */
+    suspend fun sendImpressions(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String,
+        events: List<ImpressionEvent>
+    ): Result<ImpressionsBatchResponse> = withContext(Dispatchers.IO) {
+        try {
+            val reqBody = json.encodeToString(ImpressionsBatchRequest(events))
+                .toRequestBody(jsonMediaType)
+            val request = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/player/impressions")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+                .post(reqBody)
+                .build()
+
+            val response = client.newCall(request).execute()
+            val bodyStr = response.body?.string() ?: ""
+
+            if (response.code == 401) {
+                throw DeviceUnpairedException("Impressions rejected this device credential")
+            }
+
+            if (response.isSuccessful) {
+                if (bodyStr.isBlank()) {
+                    Result.success(
+                        ImpressionsBatchResponse(acceptedEventIds = events.map { it.eventId })
+                    )
+                } else {
+                    val parsed = json.decodeFromString<ImpressionsBatchResponse>(bodyStr)
+                    Result.success(
+                        if (parsed.acceptedEventIds.isEmpty() && parsed.received > 0) {
+                            parsed.copy(acceptedEventIds = events.map { it.eventId })
+                        } else {
+                            parsed
+                        }
+                    )
+                }
+            } else {
+                Result.failure(Exception("Impressions post failed (${response.code}): $bodyStr"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun checkForUpdate(
         serverUrl: String,
         deviceId: String,

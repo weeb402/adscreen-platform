@@ -43,6 +43,7 @@ import {
 } from "@/app/auth/actions";
 import { sendDeviceCommand } from "@/app/devices/actions";
 import { ClientOrganization, StandeeDevice, AuditEvent } from "@/lib/types/saas";
+import { ProofOfPlayCard } from "@/components/analytics/ProofOfPlayCard";
 
 interface AdminPortalProps {
   metrics: {
@@ -69,7 +70,7 @@ export function AdminPortalDashboard({
   const [clients, setClients] = useState<ClientOrganization[]>(initialClients);
   const [screens, setScreens] = useState<StandeeDevice[]>(initialScreens);
   const [auditLogs, setAuditLogs] = useState<AuditEvent[]>(initialAuditLogs);
-  const [activeTab, setActiveTab] = useState<"clients" | "screens" | "audit">("clients");
+  const [activeTab, setActiveTab] = useState<"clients" | "screens" | "analytics" | "audit">("clients");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -509,6 +510,17 @@ export function AdminPortalDashboard({
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab("analytics")}
+              className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
+                activeTab === "analytics"
+                  ? "bg-red-600 text-white shadow-md shadow-red-600/30"
+                  : "text-neutral-400 hover:text-white"
+              }`}
+            >
+              Network Proof-of-Play
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab("audit")}
               className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
                 activeTab === "audit"
@@ -858,6 +870,15 @@ export function AdminPortalDashboard({
               </div>
             )}
           </div>
+        )}
+
+        {/* TAB 4: NETWORK PROOF-OF-PLAY */}
+        {activeTab === "analytics" && (
+          <ProofOfPlayCard
+            endpoint="/api/admin/analytics"
+            title="Network Proof-of-Play & Ad Runtime Summary"
+            screens={screens.map((screen) => ({ id: screen.id, name: screen.name }))}
+          />
         )}
 
       </main>

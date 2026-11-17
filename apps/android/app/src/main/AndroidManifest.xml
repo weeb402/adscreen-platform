@@ -67,6 +67,16 @@
         </receiver>
 
         <receiver
+            android:name=".receivers.WifiWatchdogReceiver"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.adscreen.player.WIFI_WATCHDOG" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".receivers.InstallResultReceiver"
             android:exported="false">
             <intent-filter>

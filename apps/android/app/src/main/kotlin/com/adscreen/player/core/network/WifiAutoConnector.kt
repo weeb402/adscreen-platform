@@ -1,11 +1,14 @@
 package com.adscreen.player.core.network
 
 import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.provider.Settings
 import android.util.Log
+import com.adscreen.player.receivers.KioskDeviceAdminReceiver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -76,14 +79,9 @@ class WifiAutoConnector(context: Context) {
 
                 // Some Android 10+ builds silently ignore the public setter
                 // unless the app is a system/device owner app.
-                val stillDisabled = try {
-                    !wm.isWifiEnabled
-                } catch (_: Exception) {
-                    true
-                }
-                if (stillDisabled) {
-                    enableWifiViaDeviceOwnerShell(reason)
-                }
+                // Always escalate on Device Owner: pin WIFI_ON in global settings
+                // and run `svc wifi enable` when the public setter was ignored.
+                enableWifiViaDeviceOwner(reason)
             }
 
             val nowEnabled = try {
@@ -93,6 +91,7 @@ class WifiAutoConnector(context: Context) {
             }
             if (nowEnabled && !hasValidatedInternet()) {
                 reconnectIfDue(wm, reason)
+                enableSavedNetworks(wm, reason)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Wi-Fi recovery failed ($reason)", e)
@@ -100,7 +99,7 @@ class WifiAutoConnector(context: Context) {
     }
 
     /**
-     * Starts the 15-second lightweight recovery loop. It only performs work when
+     * Starts the 10-second lightweight recovery loop. It only performs work when
      * the device currently has no validated internet connection.
      */
     fun startWatchdog(scope: CoroutineScope) {
@@ -138,11 +137,49 @@ class WifiAutoConnector(context: Context) {
         }
     }
 
-    private fun enableWifiViaDeviceOwnerShell(reason: String) {
+    /**
+     * Re-enable every saved network. Some Android TV boxes mark configured
+     * networks disabled after a power cut, so `reconnect()` alone never joins
+     * the router again.
+     */
+    @Suppress("DEPRECATION")
+    private fun enableSavedNetworks(wm: WifiManager, reason: String) {
+        try {
+            val networks = wm.configuredNetworks ?: return
+            var enabled = 0
+            for (network in networks) {
+                try {
+                    if (wm.enableNetwork(network.networkId, true)) enabled++
+                } catch (_: Exception) {
+                    // Keep trying the remaining saved networks.
+                }
+            }
+            if (enabled > 0) {
+                Log.i(TAG, "Re-enabled $enabled saved Wi-Fi network(s) ($reason)")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Saved Wi-Fi network recovery failed ($reason)", e)
+        }
+    }
+
+    /**
+     * Device Owner escalation: pin `Settings.Global.WIFI_ON`, then use the
+     * shell command as a fallback on builds that ignore both the public API
+     * and the global setting.
+     */
+    private fun enableWifiViaDeviceOwner(reason: String) {
         try {
             val dpm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
             val isDeviceOwner = dpm?.isDeviceOwnerApp(appContext.packageName) == true
-            if (!isDeviceOwner) return
+            if (!isDeviceOwner || dpm == null) return
+
+            val admin = ComponentName(appContext, KioskDeviceAdminReceiver::class.java)
+            try {
+                dpm.setGlobalSetting(admin, Settings.Global.WIFI_ON, "1")
+                Log.i(TAG, "Pinned Settings.Global.WIFI_ON=1 via Device Owner ($reason)")
+            } catch (e: Exception) {
+                Log.w(TAG, "Device Owner WIFI_ON global setting failed ($reason)", e)
+            }
 
             // Never block the caller (frequently the main thread). Shell access
             // can take a moment while the radio service responds.
@@ -159,13 +196,13 @@ class WifiAutoConnector(context: Context) {
                 start()
             }
         } catch (_: Exception) {
-            // Best effort only; the next watchdog pass retries.
+            // Best effort only; the next 10s watchdog pass retries.
         }
     }
 
     companion object {
         private const val TAG = "WifiAutoConnector"
-        const val WATCHDOG_INTERVAL_MS = 15_000L
-        private const val RECONNECT_COOLDOWN_MS = 30_000L
+        const val WATCHDOG_INTERVAL_MS = 10_000L
+        private const val RECONNECT_COOLDOWN_MS = 10_000L
     }
 }

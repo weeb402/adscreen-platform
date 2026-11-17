@@ -450,14 +450,20 @@ export async function getScreenPlaylistSummaries(
   if (playlistIds.length > 0) {
     const { data: items } = await admin
       .from("playlist_items")
-      .select("playlist_id, position, duration_seconds, media_assets(title, duration_ms)")
+      .select("playlist_id, position, duration_seconds, media_assets(title, duration_ms, deleted_at)")
       .in("playlist_id", playlistIds)
       .order("position", { ascending: true });
     for (const row of (items ?? []) as any[]) {
       const pid = row.playlist_id as string;
       const asset = normalizeAsset(row.media_assets as PlaylistItemRow["media_assets"]);
-      const secs = normalizeSeconds(asset?.duration_ms ?? null, row.duration_seconds ?? null);
-      const title = asset?.title ?? "Ad";
+      const deletedAt =
+        asset && typeof asset === "object" && "deleted_at" in asset
+          ? (asset as { deleted_at?: string | null }).deleted_at
+          : null;
+      // Stay in lockstep with resolve_device_manifest(), which filters deleted assets.
+      if (!asset || deletedAt) continue;
+      const secs = normalizeSeconds(asset.duration_ms ?? null, row.duration_seconds ?? null);
+      const title = asset.title ?? "Ad";
       const entry = itemsByPlaylist.get(pid) ?? { count: 0, totalSeconds: 0, titles: [] };
       entry.count += 1;
       entry.totalSeconds += secs;

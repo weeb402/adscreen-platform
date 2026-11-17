@@ -19,6 +19,11 @@ class UpdateWorker(
             val updateManager = AppUpdateManager(applicationContext.cacheDir)
 
             val latest = updateManager.fetchLatest(serverUrl) ?: return Result.retry()
+            // Explicit strict guard: equal or older manifests are a successful
+            // no-op, never a download/install attempt.
+            if (latest.versionCode <= BuildConfig.VERSION_CODE) {
+                return Result.success()
+            }
             val update = updateManager.resolveUpdate(latest, BuildConfig.VERSION_CODE)
                 ?: return Result.success()
 

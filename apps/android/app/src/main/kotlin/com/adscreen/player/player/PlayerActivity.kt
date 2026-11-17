@@ -55,6 +55,8 @@ import androidx.work.WorkManager
 import coil.compose.AsyncImage
 import com.adscreen.player.BuildConfig
 import com.adscreen.player.R
+import com.adscreen.player.core.analytics.PlaybackTelemetryTracker
+import com.adscreen.player.core.analytics.TelemetryCredentials
 import com.adscreen.player.core.crypto.EmergencyRecoveryVerifier
 import com.adscreen.player.core.crypto.KeyStoreManager
 import com.adscreen.player.core.crypto.PinVerifier
@@ -83,6 +85,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import com.adscreen.player.core.network.WifiAutoConnector
+import com.adscreen.player.receivers.BootReceiver
 import com.adscreen.player.kiosk.KioskManager
 import com.adscreen.player.ui.pairing.PairingScreen
 import com.adscreen.player.ui.pin.PinExitDialog
@@ -100,6 +103,8 @@ import kotlin.math.max
 
 private const val SYNC_DRIFT_TOLERANCE_MS = 400L
 private const val FORCE_SYNC_DEBOUNCE_MS = 2_000L
+/** v1.3.3: while idle, bypass cached ETags every 10s until media is playable. */
+private const val IDLE_CONTENT_RETRY_MS = 10_000L
 private const val TAG = "PlayerActivity"
 
 class PlayerActivity : ComponentActivity() {
@@ -112,6 +117,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var apiClient: DeviceApiClient
     private lateinit var kioskManager: KioskManager
     private lateinit var appUpdateManager: AppUpdateManager
+    private lateinit var telemetryTracker: PlaybackTelemetryTracker
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -126,6 +132,8 @@ class PlayerActivity : ComponentActivity() {
     private val isKioskActiveState = mutableStateOf(false)
     private val isPausedState = mutableStateOf(false)
     private val tickerState = mutableStateOf(TickerConfig())
+    /** Visible on the idle "Ready — Waiting for Content" screen. */
+    private val manifestStatus = mutableStateOf<String?>(null)
 
     // Sync alignment state (v1.2.2)
     private var serverClockOffsetMs: Long = 0L
@@ -181,9 +189,26 @@ class PlayerActivity : ComponentActivity() {
 
         // Commercial panels frequently boot with the Wi-Fi radio switched off
         // and no one on site to open Settings. Reclaim it immediately and keep
-        // a 15s watchdog alive while the device has no validated internet.
+        // a 10s watchdog alive while the device has no validated internet.
         wifiAutoConnector.reclaimWifi("app-launch")
         wifiAutoConnector.startWatchdog(lifecycleScope)
+        BootReceiver.scheduleWifiWatchdog(applicationContext)
+
+        telemetryTracker = PlaybackTelemetryTracker(
+            context = applicationContext,
+            apiClient = apiClient,
+            credentials = {
+                val deviceId = keyStoreManager.getDeviceId()
+                val secret = keyStoreManager.getDeviceSecret()
+                if (deviceId.isNullOrBlank() || secret.isNullOrBlank()) {
+                    null
+                } else {
+                    TelemetryCredentials(keyStoreManager.getServerUrl(), deviceId, secret)
+                }
+            },
+            isOnline = { wifiAutoConnector.hasValidatedInternet() }
+        )
+        telemetryTracker.start(lifecycleScope)
 
         kioskManager.recordAppStart()
         tickerState.value = loadCachedTicker()
@@ -236,6 +261,7 @@ class PlayerActivity : ComponentActivity() {
                                         PlayerItemView(
                                             item = currentItem,
                                             cacheManager = cacheManager,
+                                            telemetryTracker = telemetryTracker,
                                             isPaused = isPaused,
                                             startOffsetMs = startOffsetMs,
                                             onItemFinished = {
@@ -244,7 +270,8 @@ class PlayerActivity : ComponentActivity() {
                                         )
                                     }
                                 } else {
-                                    ReadyWaitingScreen()
+                                    val status by remember { manifestStatus }
+                                    ReadyWaitingScreen(status = status)
                                 }
                             }
 
@@ -284,7 +311,12 @@ class PlayerActivity : ComponentActivity() {
 
                             val release = update
                             val deviceOwner = remember { SilentApkInstaller.isDeviceOwner(this@PlayerActivity) }
-                            if (release != null && !deviceOwner) {
+                            // Final guard at render time: never show stale dialogs
+                            // for the currently installed version code.
+                            if (release != null &&
+                                release.versionCode > BuildConfig.VERSION_CODE &&
+                                !deviceOwner
+                            ) {
                                 UpdateAvailableDialog(
                                     update = release,
                                     isDownloading = downloadingUpdate,
@@ -377,6 +409,7 @@ class PlayerActivity : ComponentActivity() {
 
         // 2. Fetch fresh manifest & sync
         syncManifest()
+        startIdleContentRetryLoop()
 
         // 3. Start background telemetry & heartbeat loop
         startHeartbeatLoop()
@@ -474,6 +507,9 @@ class PlayerActivity : ComponentActivity() {
                         // immediately so every screen recomputes serverClockOffsetMs
                         // and jumps to the exact shared positionInLoopMs.
                         forceSyncNow("wifi-validated")
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            telemetryTracker.flush()
+                        }
                         triggerImmediateUpdateCheck()
                     }
                 }
@@ -509,6 +545,32 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * v1.3.3 hotfix: a paired screen that is "Ready — Waiting for Content"
+     * must not be trapped by a cached 304. Every 10 seconds we force an
+     * uncached manifest fetch until at least one playable ad exists.
+     */
+    private fun startIdleContentRetryLoop() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(IDLE_CONTENT_RETRY_MS)
+                if (!isEnrolledState.value || activePlaylist.isNotEmpty()) continue
+                withContext(Dispatchers.Main) {
+                    if (manifestStatus.value.isNullOrBlank()) {
+                        manifestStatus.value = "Checking for new ads…"
+                    }
+                }
+                try {
+                    performManifestSync(force = true)
+                } catch (_: Exception) {
+                    withContext(Dispatchers.Main) {
+                        manifestStatus.value = "Offline — retrying content every 10 seconds"
+                    }
+                }
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::wifiAutoConnector.isInitialized) {
@@ -536,6 +598,12 @@ class PlayerActivity : ComponentActivity() {
     private suspend fun checkForUpdates(silentIfDeviceOwner: Boolean) {
         try {
             val latest = appUpdateManager.fetchLatest(keyStoreManager.getServerUrl()) ?: return
+            // v1.3.3 hotfix: this screen must never prompt to install itself.
+            // Equal, older, missing and malformed version codes are all no-ops.
+            if (latest.versionCode <= BuildConfig.VERSION_CODE) {
+                withContext(Dispatchers.Main) { availableUpdate.value = null }
+                return
+            }
             val update = appUpdateManager.resolveUpdate(
                 latest = latest,
                 currentVersionCode = BuildConfig.VERSION_CODE
@@ -782,10 +850,13 @@ class PlayerActivity : ComponentActivity() {
                     // Downloads are atomic (tmp -> final) and hash-verified, so
                     // a half-written file is never considered playable.
                     val activeNames = activeCacheNames(manifest)
+                    var failedDownloads = 0
                     manifest.items.forEach { item ->
                         val url = item.url
                         if (!url.isNullOrBlank() && (item.type == "video" || item.type == "image")) {
-                            cacheManager.downloadAsset(url, item.sha256, item.mediaId)
+                            if (cacheManager.downloadAsset(url, item.sha256, item.mediaId) == null) {
+                                failedDownloads++
+                            }
                         }
                     }
 
@@ -802,6 +873,13 @@ class PlayerActivity : ComponentActivity() {
                         applySyncAlignment(manifest, playable)
                         isPausedState.value = manifest.paused
                         updateTickerFromManifest(manifest)
+                        manifestStatus.value = when {
+                            manifest.items.isEmpty() -> "Server reports no ads assigned yet"
+                            playable.isEmpty() && failedDownloads > 0 ->
+                                "$failedDownloads ad(s) failed to download or decode — retrying every 10 seconds"
+                            playable.isEmpty() -> "Decoding media — retrying every 10 seconds"
+                            else -> null
+                        }
 
                         // Respect remote kiosk lock state from the client portal.
                         if (manifest.kioskDesired) {
@@ -815,14 +893,20 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
                 is DeviceApiClient.ManifestResult.NotModified -> {
-                    // Cache is fresh, nothing to change
+                    // Cache is fresh, nothing to change. A forced sync uses no ETag,
+                    // so this only happens for ordinary periodic checks.
                 }
                 is DeviceApiClient.ManifestResult.Error -> {
                     if (res.exception is DeviceUnpairedException) {
                         handleUnpaired()
                         return@withLock
                     }
-                    // Offline fallback: continue playing from local cache
+                    // Offline fallback: continue playing from local cache.
+                    if (activePlaylist.isEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            manifestStatus.value = "Offline — retrying content every 10 seconds"
+                        }
+                    }
                 }
             }
         }
@@ -1080,6 +1164,9 @@ class PlayerActivity : ComponentActivity() {
             if (::wifiAutoConnector.isInitialized) {
                 wifiAutoConnector.stopWatchdog()
             }
+            if (::telemetryTracker.isInitialized) {
+                telemetryTracker.stop()
+            }
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             networkCallback?.let { cm.unregisterNetworkCallback(it) }
         } catch (_: Exception) {
@@ -1095,6 +1182,7 @@ class PlayerActivity : ComponentActivity() {
 fun PlayerItemView(
     item: ManifestItem,
     cacheManager: AssetCacheManager,
+    telemetryTracker: PlaybackTelemetryTracker,
     isPaused: Boolean,
     startOffsetMs: Long = 0L,
     onItemFinished: () -> Unit
@@ -1102,6 +1190,22 @@ fun PlayerItemView(
     val context = LocalContext.current
     val offsetMs = startOffsetMs.coerceAtLeast(0L)
     val remainingSlotMs = max(1000L, item.durationMs.toLong() - offsetMs)
+    val coroutineScope = rememberCoroutineScope()
+    val impressionSession = remember(item.id, offsetMs) { telemetryTracker.beginImpression(item) }
+    val impressionCompleted = remember(impressionSession) { AtomicBoolean(false) }
+
+    fun finishImpression() {
+        if (!impressionCompleted.compareAndSet(false, true)) return
+        coroutineScope.launch(Dispatchers.IO) {
+            telemetryTracker.completeImpression(
+                session = impressionSession,
+                item = item,
+                durationMs = remainingSlotMs,
+                deviceOnlineDuringPlay = telemetryTracker.isDeviceOnline()
+            )
+        }
+        onItemFinished()
+    }
 
     when (item.type) {
         "video" -> {
@@ -1112,7 +1216,7 @@ fun PlayerItemView(
                 // healthy while the offline sync finishes downloading it.
                 LaunchedEffect(item.id) {
                     delay(500)
-                    onItemFinished()
+                    finishImpression()
                 }
                 Box(
                     modifier = Modifier
@@ -1150,10 +1254,30 @@ fun PlayerItemView(
                     }
                 }
 
+                // Exact actual play time: only count frames that really rendered.
+                // Buffering/stalls (STATE_BUFFERING, !playWhenReady, !isPlaying)
+                // are deliberately excluded.
+                LaunchedEffect(exoPlayer, impressionSession, isPaused) {
+                    var last = SystemClock.elapsedRealtime()
+                    while (isActive) {
+                        delay(200)
+                        val now = SystemClock.elapsedRealtime()
+                        val rendering =
+                            !isPaused &&
+                                exoPlayer.playWhenReady &&
+                                exoPlayer.playbackState == Player.STATE_READY &&
+                                exoPlayer.isPlaying
+                        if (rendering) {
+                            telemetryTracker.addActiveTime(impressionSession, now - last)
+                        }
+                        last = now
+                    }
+                }
+
                 LaunchedEffect(item.id, isPaused, offsetMs) {
                     if (!isPaused) {
                         delay(remainingSlotMs)
-                        onItemFinished()
+                        finishImpression()
                     }
                 }
 
@@ -1196,7 +1320,7 @@ fun PlayerItemView(
             if (cachedFile == null) {
                 LaunchedEffect(item.id) {
                     delay(500)
-                    onItemFinished()
+                    finishImpression()
                 }
                 Box(
                     modifier = Modifier
@@ -1204,10 +1328,23 @@ fun PlayerItemView(
                         .background(Color.Black)
                 )
             } else {
+                // Images count real foreground display milliseconds.
+                LaunchedEffect(impressionSession, isPaused) {
+                    var last = SystemClock.elapsedRealtime()
+                    while (isActive) {
+                        delay(200)
+                        val now = SystemClock.elapsedRealtime()
+                        if (!isPaused) {
+                            telemetryTracker.addActiveTime(impressionSession, now - last)
+                        }
+                        last = now
+                    }
+                }
+
                 LaunchedEffect(item.id, isPaused, offsetMs) {
                     if (!isPaused) {
                         delay(remainingSlotMs)
-                        onItemFinished()
+                        finishImpression()
                     }
                 }
 
@@ -1223,10 +1360,22 @@ fun PlayerItemView(
         "website", "instagram" -> {
             val targetUrl = item.url ?: "about:blank"
 
+            LaunchedEffect(impressionSession, isPaused) {
+                var last = SystemClock.elapsedRealtime()
+                while (isActive) {
+                    delay(200)
+                    val now = SystemClock.elapsedRealtime()
+                    if (!isPaused) {
+                        telemetryTracker.addActiveTime(impressionSession, now - last)
+                    }
+                    last = now
+                }
+            }
+
             LaunchedEffect(item.id, isPaused, offsetMs) {
                 if (!isPaused) {
                     delay(remainingSlotMs)
-                    onItemFinished()
+                    finishImpression()
                 }
             }
 
@@ -1258,7 +1407,7 @@ fun PlayerItemView(
             // the playlist advances to the next real item.
             LaunchedEffect(item.id) {
                 delay(500)
-                onItemFinished()
+                finishImpression()
             }
             Box(
                 modifier = Modifier
@@ -1363,7 +1512,7 @@ fun UpdateAvailableDialog(
 }
 
 @Composable
-fun ReadyWaitingScreen() {
+fun ReadyWaitingScreen(status: String? = null) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1405,6 +1554,15 @@ fun ReadyWaitingScreen() {
             color = Color(0xFF64748B),
             modifier = Modifier.padding(top = 4.dp)
         )
+        if (!status.isNullOrBlank()) {
+            Text(
+                text = status,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFFCA5A5),
+                modifier = Modifier.padding(top = 20.dp)
+            )
+        }
     }
 }
 

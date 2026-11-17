@@ -36,6 +36,7 @@ import {
   X,
 } from "lucide-react";
 import { ClientOrganization, MediaItem, StandeeDevice } from "@/lib/types/saas";
+import { ProofOfPlayCard } from "@/components/analytics/ProofOfPlayCard";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 const ALLOWED_UPLOAD_MIME_TYPES = new Set([
@@ -1492,13 +1493,19 @@ export function ClientPortalDashboard({
           )}
         </section>
 
-        {/* SECTION 4: PLAN & ACCOUNT */}
+        {/* SECTION 4: PROOF OF PLAY */}
+        <ProofOfPlayCard
+          endpoint="/api/client/analytics"
+          screens={screens.map((screen) => ({ id: screen.id, name: screen.name }))}
+        />
+
+        {/* SECTION 5: PLAN & ACCOUNT */}
         <section className="bg-neutral-900/90 border border-neutral-800 rounded-3xl p-6 sm:p-8 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div>
               <h2 className="font-headline font-black text-xl uppercase tracking-tight text-white flex items-center gap-2.5">
                 <Building2 className="w-5 h-5 text-red-500" />
-                <span>4. Plan, Usage &amp; Account Details</span>
+                <span>5. Plan, Usage &amp; Account Details</span>
               </h2>
               <p className="text-xs text-neutral-400 mt-1">Your commercial plan, hard quotas, and active organization profile.</p>
             </div>

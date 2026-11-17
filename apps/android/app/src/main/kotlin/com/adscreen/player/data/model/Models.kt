@@ -93,6 +93,7 @@ data class AppRelease(
     @SerialName("version_name") val versionName: String,
     @SerialName("download_url") val downloadUrl: String,
     @SerialName("sha256_checksum") val sha256Checksum: String? = null,
+    @SerialName("size_bytes") val sizeBytes: Long = 0L,
     @SerialName("mandatory") val mandatory: Boolean = false,
     @SerialName("published_at") val publishedAt: String? = null
 )
@@ -190,4 +191,37 @@ data class MediaUrlRequest(
 data class MediaUrlResponse(
     @SerialName("download_url") val downloadUrl: String,
     @SerialName("expires_in") val expiresIn: Int = 3600
+)
+
+/**
+ * v1.3.3 Proof-of-Play event. `actual_play_ms` is measured from real rendered
+ * frames, never from wall-clock slot length: video time only accumulates while
+ * ExoPlayer is READY and actively playing, and image time only while the ad is
+ * in the foreground and not paused.
+ */
+@Serializable
+data class ImpressionEvent(
+    @SerialName("event_id") val eventId: String,
+    @SerialName("media_id") val mediaId: String,
+    @SerialName("media_title") val mediaTitle: String = "",
+    @SerialName("media_type") val mediaType: String = "image",
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String,
+    @SerialName("duration_ms") val durationMs: Long,
+    @SerialName("actual_play_ms") val actualPlayMs: Long,
+    @SerialName("device_online_during_play") val deviceOnlineDuringPlay: Boolean,
+    @SerialName("total_screen_runtime_ms") val totalScreenRuntimeMs: Long = 0L,
+    @SerialName("play_count") val playCount: Int = 1
+)
+
+@Serializable
+data class ImpressionsBatchRequest(
+    @SerialName("events") val events: List<ImpressionEvent>
+)
+
+@Serializable
+data class ImpressionsBatchResponse(
+    @SerialName("accepted_event_ids") val acceptedEventIds: List<String> = emptyList(),
+    @SerialName("duplicate_event_ids") val duplicateEventIds: List<String> = emptyList(),
+    @SerialName("received") val received: Int = 0
 )

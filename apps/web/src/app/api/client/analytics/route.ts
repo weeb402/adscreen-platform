@@ -1,0 +1,78 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  getProofOfPlayAnalytics,
+  normalizeRange,
+  proofOfPlayCsv,
+} from "@/lib/analytics/proof-of-play";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: NextRequest) {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    }
+
+    const { data: member } = await supabase
+      .from("org_members")
+      .select("org_id")
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (!member?.org_id) {
+      return NextResponse.json({ error: "Organization not found." }, { status: 403 });
+    }
+
+    const requestedDeviceId = request.nextUrl.searchParams.get("device_id");
+    let deviceId: string | null = requestedDeviceId;
+    if (requestedDeviceId) {
+      const admin = createAdminClient();
+      const { data: device } = await admin
+        .from("devices")
+        .select("id")
+        .eq("id", requestedDeviceId)
+        .eq("org_id", member.org_id)
+        .maybeSingle();
+      if (!device) {
+        return NextResponse.json(
+          { error: "Screen not found in your organization." },
+          { status: 403 }
+        );
+      }
+    } else {
+      deviceId = null;
+    }
+
+    const range = normalizeRange(request.nextUrl.searchParams.get("range"));
+    const result = await getProofOfPlayAnalytics({
+      orgId: member.org_id,
+      deviceId,
+      range,
+    });
+
+    if (request.nextUrl.searchParams.get("format") === "csv") {
+      return new Response(proofOfPlayCsv(result), {
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="proof-of-play-${range}.csv"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    return NextResponse.json(result, {
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (err) {
+    console.error("Client analytics error:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to load analytics" },
+      { status: 500 }
+    );
+  }
+}

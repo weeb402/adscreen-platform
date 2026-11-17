@@ -1,8 +1,11 @@
 package com.adscreen.player.receivers
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import com.adscreen.player.core.network.WifiAutoConnector
 import com.adscreen.player.player.PlayerActivity
@@ -23,6 +26,7 @@ class BootReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             Log.w(TAG, "Wi-Fi recovery during boot failed", e)
         }
+        scheduleWifiWatchdog(context)
 
         // LOCKED_BOOT_COMPLETED fires before the credential-encrypted storage is
         // unlocked. The activity may not be launchable yet; BOOT_COMPLETED (or
@@ -39,6 +43,39 @@ class BootReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "BootReceiver"
+
+        /** Persistent 10-second Wi-Fi watchdog, independent of Activity lifetime. */
+        fun scheduleWifiWatchdog(context: Context) {
+            try {
+                val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                val intent = Intent(context, WifiWatchdogReceiver::class.java).apply {
+                    action = WifiWatchdogReceiver.ACTION
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                val pending = PendingIntent.getBroadcast(
+                    context.applicationContext,
+                    9102,
+                    intent,
+                    flags
+                )
+                val trigger = System.currentTimeMillis() + WifiAutoConnector.WATCHDOG_INTERVAL_MS
+                // Exact one-shot alarm; WifiWatchdogReceiver re-arms itself after
+                // every pass, so the 10s cadence survives process death.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarm.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        trigger,
+                        pending
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    alarm.setExact(AlarmManager.RTC_WAKEUP, trigger, pending)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to schedule Wi-Fi watchdog", e)
+            }
+        }
 
         private val BOOT_ACTIONS = setOf(
             Intent.ACTION_BOOT_COMPLETED,

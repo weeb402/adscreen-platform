@@ -18,7 +18,9 @@ data class AvailableUpdate(
     val downloadUrl: String,
     val sha256: String?,
     val sizeBytes: Long = 0L,
-    val mandatory: Boolean = false
+    val mandatory: Boolean = false,
+    /** Version installed on this screen when the update was resolved. */
+    val currentVersionCode: Int = 0
 )
 
 /**
@@ -51,6 +53,9 @@ class AppUpdateManager(
 
     fun resolveUpdate(latest: LatestManifest?, currentVersionCode: Int): AvailableUpdate? {
         val android = latest?.android ?: return null
+        // v1.3.3 hotfix: never offer an update for the installed code itself or
+        // for an older/malformed manifest. Comparison is strictly numeric.
+        if (latest.versionCode <= 0 || latest.versionCode <= currentVersionCode) return null
         if (!isNewerVersion(currentVersionCode, latest.versionCode)) return null
         if (android.downloadUrl.isBlank()) return null
 
@@ -60,7 +65,8 @@ class AppUpdateManager(
             downloadUrl = android.downloadUrl,
             sha256 = android.sha256,
             sizeBytes = android.sizeBytes,
-            mandatory = false
+            mandatory = false,
+            currentVersionCode = currentVersionCode
         )
     }
 
@@ -73,6 +79,10 @@ class AppUpdateManager(
         update: AvailableUpdate,
         onProgress: (percent: Int) -> Unit
     ): File? {
+        // Defense in depth: a stale dialog or queued worker must never download
+        // the APK already installed on the screen.
+        if (!isNewerVersion(update.currentVersionCode, update.versionCode)) return null
+
         val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
         val target = File(updatesDir, "adscreen-update.apk")
         val tmp = File(updatesDir, "adscreen-update.apk.tmp")
