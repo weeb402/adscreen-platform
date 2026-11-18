@@ -9,14 +9,14 @@ type UpdateRequest = {
 };
 
 const PUBLISHED_ANDROID_RELEASE = {
-  version_code: 10,
-  version_name: "1.3.4",
+  version_code: 11,
+  version_name: "1.3.5",
   download_url: "https://adscreen-web.vercel.app/downloads/adscreen-player-latest.apk",
-  // Signed CI artifact from GitHub Actions run 44307636620.
-  sha256_checksum: "3471fc9ad01d061d7ae5eb4e6b9e718eaeba681ace39d3d8e264f41fdbb8041f",
-  size_bytes: 3875776,
+  // Signed CI artifact from GitHub Actions run 44318993239.
+  sha256_checksum: "d3a0895409fde6bbc5c1d8e64b07ad28ebc35fbcc86ba72bc078d1ee9e274f03",
+  size_bytes: 3957754,
   mandatory: false,
-  published_at: "2026-11-18T12:49:42.000Z",
+  published_at: "2026-11-18T14:10:00.000Z",
 } as const;
 
 function parseVersionCode(value: unknown) {

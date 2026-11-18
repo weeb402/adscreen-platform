@@ -82,10 +82,38 @@ export function prependRelease(
 
 export const ANDROID_RELEASES: AndroidRelease[] = [
   defineRelease({
+    version: "1.3.5",
+    versionCode: 11,
+    releaseDate: "2026-11-18",
+    badge: "Latest • Recommended",
+    buildType: "Signed Release (R8 Hardened)",
+    bestFor:
+      "Android 7.0+ (API 24) standees that need reliable 500 MB on-device caching, 1 GB cloud quota enforcement, in-app manual/tutorial access, and the v1.3.4 transfer reliability fixes.",
+    highlights: [
+      "Android 7.0+ (API 24) compatibility hardening: minSdk 24 confirmed, core library desugaring enabled, OkHttp MODERN_TLS, and resilient EncryptedSharedPreferences initialization with safe MODE_PRIVATE fallback.",
+      "500 MB hard on-device media cache ceiling: stale files are pruned before new downloads, LRU eviction protects active playlist media, and a non-blocking warning badge appears when a single playlist exceeds 500 MB.",
+      "Web client portal enforces 30 MB per upload and 1 GB cloud storage quota with active-media storage metering (Storage Used: X MB / 1,024 MB) and immediate storage reclamation on delete.",
+      "In-app User Manual & Video Guide: /manual with six printable setup sections, 45-second six-step tutorial video, always-available animated fallback, and quick access from /client and /download.",
+      "Retains v1.3.4 reliability: resumable HTTP Range downloads, transfer status card, instant assignment activation, USB master kill-switch, and technician control panel.",
+    ],
+    improvementsOverPrevious: [
+      "Extends supported devices down to Android 7.0/7.1 and prevents startup crashes from encrypted-preference initialization failures.",
+      "Prevents unbounded on-device cache growth by enforcing a 500 MB ceiling while keeping active playlist playback resilient.",
+      "Adds clear upload/quota limits and a complete manual/tutorial flow so operators can self-serve setup and troubleshooting.",
+    ],
+    downloadUrl: releaseArchiveUrl("1.3.5"),
+    sizeBytes: 3957754,
+    sha256: "d3a0895409fde6bbc5c1d8e64b07ad28ebc35fbcc86ba72bc078d1ee9e274f03",
+    downloadAvailable: true,
+    filterTags: ["latest", "ota", "sync"],
+    installNote:
+      "Android 7.0+ (API 24) compatible. Signed with the production release key (b250d635…) so Device Owner screens update silently in place.",
+  }),
+  defineRelease({
     version: "1.3.4",
     versionCode: 10,
     releaseDate: "2026-11-18",
-    badge: "Latest • Recommended",
+    badge: "Stable",
     buildType: "Signed Release (R8 Hardened)",
     bestFor:
       "Every unattended standee that needs reliable large-media transfers, instant assignment playback, on-screen sync progress, and an on-site USB technician kill-switch.",
@@ -107,7 +135,7 @@ export const ANDROID_RELEASES: AndroidRelease[] = [
     sizeBytes: 3875776,
     sha256: "3471fc9ad01d061d7ae5eb4e6b9e718eaeba681ace39d3d8e264f41fdbb8041f",
     downloadAvailable: true,
-    filterTags: ["latest", "ota", "sync"],
+    filterTags: ["ota", "sync"],
     installNote:
       "Signed with the production release key (b250d635…) so Device Owner screens update silently in place.",
   }),
