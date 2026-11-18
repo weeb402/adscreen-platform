@@ -29,6 +29,7 @@ data class ManifestItem(
     @SerialName("storage_path") val storagePath: String? = null,
     @SerialName("url") val url: String? = null,
     @SerialName("sha256") val sha256: String? = null,
+    @SerialName("size_bytes") val sizeBytes: Long? = null,
     @SerialName("duration_ms") val durationMs: Int = 10000,
     @SerialName("order_index") val orderIndex: Int = 0,
     @SerialName("fit_mode") val fitMode: String = "contain", // contain, cover

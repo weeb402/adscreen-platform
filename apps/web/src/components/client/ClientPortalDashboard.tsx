@@ -110,13 +110,19 @@ function uploadToSignedUrl(
   file: File,
   uploadUrl: string,
   contentType: string,
+  provider: "supabase" | "s3" | undefined,
   onProgress: (ratio: number) => void
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", uploadUrl, true);
     xhr.setRequestHeader("Content-Type", contentType);
-    xhr.setRequestHeader("x-upsert", "false");
+    // Supabase signed uploads accept an explicit non-upsert flag. S3/R2/B2
+    // presigned PUT URLs reject unknown signed headers, so only send it to
+    // Supabase.
+    if (provider !== "s3") {
+      xhr.setRequestHeader("x-upsert", "false");
+    }
     xhr.timeout = 15 * 60 * 1000;
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -436,7 +442,11 @@ export function ClientPortalDashboard({
         setUploadNotice(
           `Requesting secure upload URL for ${file.name} (${i + 1}/${files.length})...`
         );
-        const signed = await readJsonResponse<{ uploadUrl: string; storagePath: string }>(
+        const signed = await readJsonResponse<{
+          uploadUrl: string;
+          storagePath: string;
+          provider?: "supabase" | "s3";
+        }>(
           await fetch("/api/client/media/upload-url", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -454,7 +464,7 @@ export function ClientPortalDashboard({
         setUploadNotice(
           `Uploading ${file.name} directly to secure cloud storage (${i + 1}/${files.length})...`
         );
-        await uploadToSignedUrl(file, signed.uploadUrl, mimeType, (ratio) => {
+        await uploadToSignedUrl(file, signed.uploadUrl, mimeType, signed.provider, (ratio) => {
           const completed = i + ratio;
           setUploadProgress(
             Math.max(1, Math.min(90, Math.round((completed / files.length) * 90)))

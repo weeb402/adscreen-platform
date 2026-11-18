@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { defaultStorageProvider } from "@/lib/storage/provider";
+import { getStorageProvider } from "@/lib/storage/provider";
 import { requireOrgScope, requireRole } from "@/lib/auth/guards";
 import { logAuditEvent } from "@/lib/db/saas-store";
 import { checkStorageCapacity } from "@/lib/db/quotas";
@@ -50,7 +50,7 @@ export async function getSignedUploadUrl(filename: string, mimeType: string, siz
   }
 
   try {
-    const result = await defaultStorageProvider.createSignedUploadUrl(member.org_id, filename);
+    const result = await getStorageProvider().createSignedUploadUrl(member.org_id, filename);
     return { data: result, orgId: member.org_id };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to obtain upload URL";
@@ -137,7 +137,7 @@ export async function finalizeMediaUpload(params: {
     .single();
 
   if (error) {
-    await defaultStorageProvider.deleteFile(storagePath).catch(() => undefined);
+    await getStorageProvider().deleteFile(storagePath).catch(() => undefined);
     return { error: error.message };
   }
 

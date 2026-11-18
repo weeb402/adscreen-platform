@@ -1,16 +1,32 @@
 package com.adscreen.player.data.cache
 
 import android.content.Context
+import android.os.SystemClock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStream
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
+
+/**
+ * Result of a resumable media download. A null [file] always carries a
+ * human-readable [errorMessage] so the UI can explain failures instead of
+ * leaving a screen silently blank.
+ */
+data class AssetDownloadResult(
+    val file: File?,
+    val errorMessage: String? = null
+)
 
 class AssetCacheManager(
     private val context: Context,
-    private val httpClient: OkHttpClient
+    private val httpClient: OkHttpClient = defaultClient()
 ) {
     private val cacheDir: File = File(context.filesDir, "media_cache").apply {
         if (!exists()) mkdirs()
@@ -23,76 +39,161 @@ class AssetCacheManager(
     }
 
     /**
-     * Downloads an asset to cache with resume support, hash verification,
-     * and atomic rename.
+     * Downloads an asset to cache with HTTP Range resume, byte-size
+     * verification, optional SHA-256 verification, and an atomic
+     * `.tmp` -> final rename. Interrupted transfers keep their `.tmp` file so
+     * the next sync resumes instead of restarting from zero.
      */
     suspend fun downloadAsset(
         downloadUrl: String,
         expectedSha256: String?,
-        mediaId: String
-    ): File? {
-        val targetName = cacheFileName(expectedSha256, mediaId) ?: return null
+        mediaId: String,
+        expectedSizeBytes: Long? = null,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
+    ): File? = downloadAssetWithProgress(
+        downloadUrl = downloadUrl,
+        expectedSha256 = expectedSha256,
+        mediaId = mediaId,
+        expectedSizeBytes = expectedSizeBytes,
+        onProgress = onProgress
+    ).file
+
+    suspend fun downloadAssetWithProgress(
+        downloadUrl: String,
+        expectedSha256: String?,
+        mediaId: String,
+        expectedSizeBytes: Long? = null,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
+    ): AssetDownloadResult = withContext(Dispatchers.IO) {
+        val targetName = cacheFileName(expectedSha256, mediaId)
+            ?: return@withContext AssetDownloadResult(null, "Missing media identifier")
         val targetFile = File(cacheDir, targetName)
+        val expectedSize = expectedSizeBytes?.takeIf { it > 0L }
 
         if (targetFile.exists() && targetFile.length() > 0) {
-            targetFile.setLastModified(System.currentTimeMillis())
-            return targetFile
+            val complete = expectedSize == null || targetFile.length() == expectedSize
+            if (complete) {
+                targetFile.setLastModified(System.currentTimeMillis())
+                onProgress?.invoke(targetFile.length(), targetFile.length())
+                return@withContext AssetDownloadResult(targetFile)
+            }
+            // A final file with the wrong byte size can only come from an older
+            // non-atomic build; discard it so it can never be played as-is.
+            targetFile.delete()
         }
 
         val tmpFile = File(cacheDir, "$targetName.tmp")
-        val existingLength = if (tmpFile.exists()) tmpFile.length() else 0L
+        var lastError: String? = null
+        var attempt = 0
 
-        val requestBuilder = Request.Builder().url(downloadUrl)
-        if (existingLength > 0) {
-            requestBuilder.header("Range", "bytes=$existingLength-")
-        }
-
-        try {
-            val response = httpClient.newCall(requestBuilder.build()).execute()
-            if (!response.isSuccessful && response.code != 206) {
-                // If 416 Range Not Satisfiable, delete tmp and retry fresh
-                if (response.code == 416) {
-                    tmpFile.delete()
-                    return downloadAsset(downloadUrl, expectedSha256, mediaId)
-                }
-                return null
+        while (attempt < 2) {
+            attempt += 1
+            val existingLength = if (tmpFile.exists()) tmpFile.length() else 0L
+            val requestBuilder = Request.Builder().url(downloadUrl)
+            if (existingLength > 0L) {
+                requestBuilder.header("Range", "bytes=$existingLength-")
             }
 
-            val body = response.body ?: return null
-            val append = response.code == 206 && existingLength > 0
-
-            val outputStream = FileOutputStream(tmpFile, append)
-            val inputStream: InputStream = body.byteStream()
-            val buffer = ByteArray(8192)
-            var bytesRead: Int
-
-            inputStream.use { input ->
-                outputStream.use { output ->
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        output.write(buffer, 0, bytesRead)
+            var retryFresh = false
+            try {
+                httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                    if (response.code == 416) {
+                        // Stale/oversized partial: restart from byte zero once.
+                        tmpFile.delete()
+                        lastError = "HTTP 416 (restarting download)"
+                        retryFresh = true
+                        return@use
                     }
+
+                    if (!response.isSuccessful) {
+                        lastError = "HTTP ${response.code}"
+                        return@use
+                    }
+
+                    val body = response.body
+                    if (body == null) {
+                        lastError = "Empty response body"
+                        return@use
+                    }
+
+                    val append = response.code == 206 && existingLength > 0L
+                    val startOffset = if (append) existingLength else 0L
+                    val contentLength = body.contentLength()
+                    val totalBytes = when {
+                        contentLength > 0L -> startOffset + contentLength
+                        expectedSize != null -> expectedSize
+                        else -> 0L
+                    }
+
+                    var downloadedBytes = startOffset
+                    var lastProgressAt = 0L
+
+                    FileOutputStream(tmpFile, append).use { output ->
+                        body.byteStream().use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                                downloadedBytes += read
+
+                                val now = SystemClock.elapsedRealtime()
+                                val reachedEnd = totalBytes > 0L && downloadedBytes >= totalBytes
+                                if (now - lastProgressAt >= 120L || reachedEnd) {
+                                    lastProgressAt = now
+                                    onProgress?.invoke(downloadedBytes, totalBytes)
+                                }
+                            }
+                        }
+                        output.flush()
+                        output.fd.sync()
+                    }
+
+                    val actualSize = tmpFile.length()
+                    val expectedTotal = expectedSize
+                        ?: totalBytes.takeIf { it > 0L }
+                    if (expectedTotal != null && actualSize != expectedTotal) {
+                        lastError =
+                            "Incomplete download (${actualSize} of ${expectedTotal} bytes)"
+                        return@use
+                    }
+
+                    if (!expectedSha256.isNullOrBlank() &&
+                        !computeFileSha256(tmpFile).equals(expectedSha256, ignoreCase = true)
+                    ) {
+                        tmpFile.delete()
+                        lastError = "Checksum mismatch"
+                        return@use
+                    }
+
+                    val finalized = if (tmpFile.renameTo(targetFile)) {
+                        true
+                    } else {
+                        runCatching {
+                            tmpFile.copyTo(targetFile, overwrite = true)
+                            tmpFile.delete()
+                            true
+                        }.getOrDefault(false)
+                    }
+
+                    if (!finalized) {
+                        lastError = "Could not finalize downloaded file"
+                        return@use
+                    }
+
+                    targetFile.setLastModified(System.currentTimeMillis())
+                    onProgress?.invoke(targetFile.length(), targetFile.length())
+                    return@withContext AssetDownloadResult(targetFile)
                 }
+            } catch (e: Exception) {
+                lastError = describeDownloadError(e)
+                // Keep the partial `.tmp` file for the next Range resume.
             }
 
-            // Verify SHA-256 if expected
-            if (!expectedSha256.isNullOrBlank()) {
-                val computedHash = computeFileSha256(tmpFile)
-                if (!computedHash.equals(expectedSha256, ignoreCase = true)) {
-                    tmpFile.delete()
-                    return null
-                }
-            }
-
-            // Atomically rename tmp to final file
-            if (tmpFile.renameTo(targetFile)) {
-                targetFile.setLastModified(System.currentTimeMillis())
-                return targetFile
-            }
-        } catch (e: Exception) {
-            // Keep tmp file for resume next time
+            if (!retryFresh) break
         }
 
-        return null
+        AssetDownloadResult(null, lastError ?: "Download failed")
     }
 
     /**
@@ -151,6 +252,14 @@ class AssetCacheManager(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    private fun describeDownloadError(error: Exception): String = when (error) {
+        is SocketTimeoutException -> "Network timeout"
+        is UnknownHostException -> "Network unavailable"
+        is ConnectException -> "Connection refused"
+        is InterruptedIOException -> "Transfer interrupted"
+        else -> error.message?.takeIf { it.isNotBlank() } ?: "Network error"
+    }
+
     companion object {
         /**
          * Manifest rows without a SHA-256 (common for portal uploads) are
@@ -166,5 +275,11 @@ class AssetCacheManager(
             if (id.isNullOrEmpty()) return null
             return "asset_$id"
         }
+
+        /**
+         * Media transfers use longer read timeouts than metadata calls so a
+         * large MP4 can finish over a slow shop connection.
+         */
+        fun defaultClient(): OkHttpClient = MediaCacheManager.createHttpClient()
     }
 }

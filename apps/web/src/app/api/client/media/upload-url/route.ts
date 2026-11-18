@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkStorageCapacity } from "@/lib/db/quotas";
-import { defaultStorageProvider } from "@/lib/storage/provider";
+import { getStorageProvider, isS3StorageEnabled } from "@/lib/storage/provider";
 import {
   ensureMediaBucket,
   getClientUploadContext,
@@ -35,8 +35,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    await ensureMediaBucket();
-    const signed = await defaultStorageProvider.createSignedUploadUrl(
+    // Supabase buckets are created/repaired lazily. S3/R2/B2 buckets must be
+    // provisioned by the operator, so no bucket setup call is needed.
+    if (!isS3StorageEnabled()) {
+      await ensureMediaBucket();
+    }
+    const signed = await getStorageProvider().createSignedUploadUrl(
       context.orgId,
       metadata.value.filename
     );
@@ -44,6 +48,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       uploadUrl: signed.uploadUrl,
       storagePath: signed.storagePath,
+      provider: signed.provider,
     });
   } catch (error) {
     const message =

@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { defaultStorageProvider } from "@/lib/storage/provider";
+import { getStorageProvider } from "@/lib/storage/provider";
 import {
   getSyncMetaFromHardwareInfo,
   getTickerFromHardwareInfo,
@@ -179,27 +179,34 @@ export function buildManifestEtag(
 }
 
 /**
- * Rewrites storage paths into working download URLs. Prefers signed URLs for
- * the private `media` bucket because a syntactically valid public URL can
- * still 404 when the bucket is not public.
+ * Rewrites storage paths into working download URLs. Public bucket URLs are
+ * preferred because they never expire and stay valid after the Android player
+ * caches the manifest; presigned URLs are a 7-day fallback for private buckets.
  */
 export async function signManifestItems(items: ManifestItem[]): Promise<ManifestItem[]> {
+  const storage = getStorageProvider();
+
   return Promise.all(
     items.map(async (item) => {
       if (!item.storage_path) {
+        // External/website assets keep their own URL.
         return { ...item, state: "playing" };
       }
 
+      const publicUrl = storage.getPublicDownloadUrl(item.storage_path);
+      if (publicUrl) {
+        return { ...item, url: publicUrl, state: "playing" };
+      }
+
       try {
-        const signedUrl = await defaultStorageProvider.getSignedDownloadUrl(
+        const signedUrl = await storage.getSignedDownloadUrl(
           item.storage_path,
-          3600
+          7 * 24 * 3600
         );
         return { ...item, url: signedUrl, state: "playing" };
       } catch (err) {
-        const publicUrl = defaultStorageProvider.getPublicDownloadUrl(item.storage_path);
-        if (publicUrl) {
-          return { ...item, url: publicUrl, state: "playing" };
+        if (item.url) {
+          return { ...item, state: "playing" };
         }
         console.warn(`Failed to sign manifest media ${item.media_id || item.id}:`, err);
         return { ...item, state: item.state ?? "playing" };

@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { broadcastDeviceCommands } from "@/lib/device/broadcast";
 
 /**
  * Per-screen playlist and sync helpers for the Client Portal (v1.2.2).
@@ -360,6 +361,18 @@ export async function applySameContentToScreens(
   if (mediaError) return { ok: false, error: mediaError };
   if (!media || media.length === 0) return { ok: false, error: "Select at least one ad to play." };
 
+  // Defense in depth: never write playlists or sync metadata onto a device
+  // that belongs to another organization.
+  const { data: deviceRows } = await admin
+    .from("devices")
+    .select("id")
+    .eq("org_id", orgId)
+    .in("id", Array.from(new Set(screenIds)));
+  const targetIds = (deviceRows ?? []).map((row) => row.id as string);
+  if (targetIds.length === 0) {
+    return { ok: false, error: "No valid screens found for your account." };
+  }
+
   const syncGroupId = randomUUID();
   const playlistStartedAt = new Date().toISOString();
   const playlistName = `Synced Ads ${syncGroupId.slice(0, 8)}`;
@@ -374,13 +387,22 @@ export async function applySameContentToScreens(
   const repl = await replacePlaylistItems(admin, orgId, playlistId, media);
   if (repl.error) return { ok: false, error: repl.error };
 
-  const fallbackRows = screenIds.map((deviceId) => ({ device_id: deviceId, playlist_id: playlistId }));
+  const fallbackRows = targetIds.map((deviceId) => ({ device_id: deviceId, playlist_id: playlistId }));
   const { error: fallbackError } = await admin
     .from("device_fallback_playlists")
     .upsert(fallbackRows, { onConflict: "device_id" });
   if (fallbackError) return { ok: false, error: fallbackError.message };
 
-  await setDeviceSyncMeta(admin, screenIds, syncGroupId, playlistStartedAt);
+  await setDeviceSyncMeta(admin, targetIds, syncGroupId, playlistStartedAt);
+
+  // The assignment is only useful if the screens actually start playing it.
+  // Update their persisted state here so every caller (portal action, API
+  // route, automation) produces the same immediate "playing" manifest.
+  await admin
+    .from("devices")
+    .update({ kiosk_active: true, kiosk_desired: true, paused: false })
+    .eq("org_id", orgId)
+    .in("id", targetIds);
 
   return { ok: true, playlistId, itemCount: media.length, syncGroupId, playlistStartedAt };
 }
@@ -393,8 +415,16 @@ export async function applyDifferentContentToScreens(
   const entries = Object.entries(assignments).filter(([, ids]) => ids.length > 0);
   if (entries.length === 0) return { ok: false, error: "Assign at least one ad to a screen." };
 
+  const { data: deviceRows } = await admin
+    .from("devices")
+    .select("id")
+    .eq("org_id", orgId)
+    .in("id", entries.map(([deviceId]) => deviceId));
+  const validDeviceIds = new Set((deviceRows ?? []).map((row) => row.id as string));
+
   let updated = 0;
   for (const [deviceId, mediaIds] of entries) {
+    if (!validDeviceIds.has(deviceId)) continue;
     const { media, error: mediaError } = await getOrgMediaByIds(admin, orgId, mediaIds);
     if (mediaError) return { ok: false, error: mediaError };
     if (!media || media.length === 0) continue;
@@ -417,10 +447,72 @@ export async function applyDifferentContentToScreens(
     if (fallbackError) return { ok: false, error: fallbackError.message };
 
     await setDeviceSyncMeta(admin, [deviceId], null, null);
+    await admin
+      .from("devices")
+      .update({ kiosk_active: true, kiosk_desired: true, paused: false })
+      .eq("org_id", orgId)
+      .eq("id", deviceId);
     updated++;
   }
 
+  if (updated === 0) {
+    return { ok: false, error: "No valid screens found for your account." };
+  }
+
   return { ok: true, updated };
+}
+
+/**
+ * Queues an immediate play + sync_now command for assigned screens and wakes
+ * them over Supabase Realtime. Both the portal server action and
+ * /api/client/ads/assign use this so assignment and playback stay in lockstep.
+ */
+export async function activateAssignedScreens(
+  orgId: string,
+  userId: string | null,
+  deviceIds: string[],
+  triggeredBy = "client_assign"
+): Promise<{ ok: boolean; error?: string }> {
+  const targets = Array.from(new Set((deviceIds || []).filter(Boolean)));
+  if (targets.length === 0) return { ok: false, error: "No screens to activate." };
+
+  const admin = createAdminClient();
+  const nowIso = new Date().toISOString();
+  const commands: Array<Record<string, unknown>> = [];
+
+  for (const id of targets) {
+    commands.push({
+      org_id: orgId,
+      device_id: id,
+      type: "play",
+      payload: { triggeredBy, startedAt: nowIso },
+      status: "pending",
+      ...(userId ? { created_by: userId } : {}),
+    });
+    commands.push({
+      org_id: orgId,
+      device_id: id,
+      type: "sync_now",
+      payload: { triggeredBy },
+      status: "pending",
+      ...(userId ? { created_by: userId } : {}),
+    });
+  }
+
+  const [deviceResult, commandResult] = await Promise.all([
+    admin
+      .from("devices")
+      .update({ kiosk_active: true, kiosk_desired: true, paused: false })
+      .eq("org_id", orgId)
+      .in("id", targets),
+    admin.from("device_commands").insert(commands),
+  ]);
+
+  if (deviceResult.error) return { ok: false, error: deviceResult.error.message };
+  if (commandResult.error) return { ok: false, error: commandResult.error.message };
+
+  await broadcastDeviceCommands(targets, "play");
+  return { ok: true };
 }
 
 export async function getScreenPlaylistSummaries(

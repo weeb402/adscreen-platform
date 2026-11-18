@@ -6,16 +6,31 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * Process-wide ExoPlayer disk cache. Videos streamed from storage are cached in
  * cacheDir/media_cache (2 GB LRU), which makes repeat playback resilient to a
  * temporary network drop. SimpleCache allows only one instance per directory,
  * so this object is the owner of the singleton.
+ *
+ * v1.3.4: this object also owns the shared OkHttp client used for resumable
+ * manifest media downloads so large MP4 transfers get a 60-second read timeout
+ * while metadata calls keep the same connection pool.
  */
 object MediaCacheManager {
     private const val CACHE_SIZE_BYTES = 2L * 1024 * 1024 * 1024
+
+    fun createHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
 
     @Volatile
     private var simpleCache: SimpleCache? = null

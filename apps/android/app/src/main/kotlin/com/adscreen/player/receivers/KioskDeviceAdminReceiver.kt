@@ -49,8 +49,23 @@ class KioskDeviceAdminReceiver : DeviceAdminReceiver() {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                     dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
                 }
-                dpm.addUserRestriction(admin, UserManager.DISALLOW_USB_FILE_TRANSFER)
                 dpm.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT)
+                // USB pen drives must stay readable at all times so the
+                // adscreen_master.key technician kill-switch can be detected.
+                // Never add DISALLOW_USB_FILE_TRANSFER or
+                // DISALLOW_MOUNT_PHYSICAL_MEDIA here.
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    try {
+                        dpm.setPermissionGrantState(
+                            admin,
+                            context.packageName,
+                            android.Manifest.permission.MANAGE_EXTERNAL_STORAGE,
+                            DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+                        )
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Unable to grant MANAGE_EXTERNAL_STORAGE", e)
+                    }
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to apply device owner restrictions", e)
             }

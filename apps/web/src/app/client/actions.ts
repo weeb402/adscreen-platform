@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { generatePairingCodeForClient, logAuditEvent } from "@/lib/db/saas-store";
 import { getOrganizationQuota } from "@/lib/db/quotas";
 import { broadcastDeviceCommands } from "@/lib/device/broadcast";
+import { getStorageProvider } from "@/lib/storage/provider";
 import {
   applyDifferentContentToScreens,
   applySameContentToScreens,
@@ -74,9 +75,11 @@ export async function deleteClientMediaAction(mediaId: string) {
     return { error: "Media item not found or permission denied." };
   }
 
-  // Delete from storage
+  // Delete from storage (Supabase Storage or the configured S3/R2 bucket).
   if (asset.storage_path) {
-    await admin.storage.from("media").remove([asset.storage_path]);
+    await getStorageProvider()
+      .deleteFile(asset.storage_path)
+      .catch(() => undefined);
   }
 
   // playlist_items.media_id is ON DELETE RESTRICT: unlink the asset first.

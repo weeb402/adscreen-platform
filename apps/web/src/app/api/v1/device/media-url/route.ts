@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyDeviceToken, deviceAuthErrorPayload } from "@/lib/device/auth";
-import { SupabaseStorageProvider } from "@/lib/storage/provider";
+import { getStorageProvider } from "@/lib/storage/provider";
 
 export async function POST(request: NextRequest) {
   const auth = await verifyDeviceToken(request);
@@ -54,14 +54,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const storageProvider = new SupabaseStorageProvider();
-    const downloadUrl = await storageProvider.getSignedDownloadUrl(targetPath, 3600);
+    const storageProvider = getStorageProvider();
+    const publicUrl = storageProvider.getPublicDownloadUrl(targetPath);
+    const downloadUrl =
+      publicUrl ?? (await storageProvider.getSignedDownloadUrl(targetPath, 7 * 24 * 3600));
 
     return NextResponse.json({
       media_id: mediaId || null,
       storage_path: targetPath,
       download_url: downloadUrl,
-      expires_in: 3600,
+      expires_in: publicUrl ? 0 : 7 * 24 * 3600,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to generate media URL";

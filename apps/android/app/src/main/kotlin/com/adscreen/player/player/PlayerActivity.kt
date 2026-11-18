@@ -3,12 +3,16 @@
 import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -16,6 +20,7 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -23,11 +28,14 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -60,6 +68,7 @@ import com.adscreen.player.core.analytics.TelemetryCredentials
 import com.adscreen.player.core.crypto.EmergencyRecoveryVerifier
 import com.adscreen.player.core.crypto.KeyStoreManager
 import com.adscreen.player.core.crypto.PinVerifier
+import com.adscreen.player.core.security.UsbMasterKeyReceiver
 import com.adscreen.player.core.update.ApkInstaller
 import com.adscreen.player.core.update.AppUpdateManager
 import com.adscreen.player.core.update.AvailableUpdate
@@ -96,6 +105,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -103,9 +113,31 @@ import kotlin.math.max
 
 private const val SYNC_DRIFT_TOLERANCE_MS = 400L
 private const val FORCE_SYNC_DEBOUNCE_MS = 2_000L
-/** v1.3.3: while idle, bypass cached ETags every 10s until media is playable. */
+/** v1.3.4: while idle, bypass cached ETags every 10s until media is playable. */
 private const val IDLE_CONTENT_RETRY_MS = 10_000L
+private const val DOWNLOAD_RETRY_DELAY_MS = 5_000L
+private const val USB_WATCHDOG_INTERVAL_MS = 5_000L
+private const val USB_RECENT_INTERACTION_MS = 15_000L
 private const val TAG = "PlayerActivity"
+
+/** Exact backup master PIN accepted by the hidden 5-tap admin gesture. */
+private const val MASTER_TECHNICIAN_PIN = "842916"
+
+/**
+ * Live media-transfer snapshot rendered by the high-contrast status card.
+ * Byte counts are absolute so the UI can print "8.4 MB / 12.3 MB".
+ */
+data class MediaTransferStatus(
+    val active: Boolean,
+    val fileIndex: Int,
+    val totalFiles: Int,
+    val fileName: String,
+    val percent: Int,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null
+)
 
 class PlayerActivity : ComponentActivity() {
 
@@ -134,6 +166,18 @@ class PlayerActivity : ComponentActivity() {
     private val tickerState = mutableStateOf(TickerConfig())
     /** Visible on the idle "Ready — Waiting for Content" screen. */
     private val manifestStatus = mutableStateOf<String?>(null)
+
+    // v1.3.4 media transfer status + technician master unlock
+    private val transferStatus = mutableStateOf<MediaTransferStatus?>(null)
+    private val technicianPanelVisible = mutableStateOf(false)
+    private val technicianMessage = mutableStateOf<String?>(null)
+    private val technicianBusy = mutableStateOf(false)
+    @Volatile
+    private var technicianOverride = false
+    private var lastUserInteractionAtMs = 0L
+    private var usbWatchdogJob: Job? = null
+    private var usbReceiver: BroadcastReceiver? = null
+    private var downloadRetryJob: Job? = null
 
     // Sync alignment state (v1.2.2)
     private var serverClockOffsetMs: Long = 0L
@@ -180,7 +224,9 @@ class PlayerActivity : ComponentActivity() {
         pinVerifier = PinVerifier(applicationContext)
         recoveryVerifier = EmergencyRecoveryVerifier(applicationContext)
         localDb = LocalDatabase(applicationContext)
-        val okHttpClient = OkHttpClient.Builder().build()
+        // v1.3.4: 15s connect / 60s read/write timeouts so a large MP4 can
+        // finish over a slow shop connection while metadata stays responsive.
+        val okHttpClient: OkHttpClient = MediaCacheManager.createHttpClient()
         cacheManager = AssetCacheManager(applicationContext, okHttpClient)
         apiClient = DeviceApiClient(okHttpClient)
         kioskManager = KioskManager(applicationContext)
@@ -214,6 +260,13 @@ class PlayerActivity : ComponentActivity() {
         tickerState.value = loadCachedTicker()
         isEnrolledState.value = keyStoreManager.isEnrolled()
 
+        // USB master-key kill-switch: receiver covers volume mounts even while
+        // the screen is locked in kiosk mode; the watchdog + onResume scanning
+        // are the lightweight backup while the panel is unlocked or touched.
+        registerUsbReceiver()
+        startUsbWatchdog()
+        handleUsbUnlockIntent(intent)
+
         if (isEnrolledState.value) {
             startPlaybackPipeline()
         }
@@ -227,8 +280,30 @@ class PlayerActivity : ComponentActivity() {
                     val isEnrolled by remember { isEnrolledState }
                     val pairingLoading by remember { isPairingLoading }
                     val pairingErr by remember { pairingError }
+                    val versionLabel = remember {
+                        "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                    }
+                    val deviceLabel = remember { shortDeviceId() }
+                    val techVisible by remember { technicianPanelVisible }
+                    val techBusy by remember { technicianBusy }
+                    val techMessage by remember { technicianMessage }
 
-                    if (!isEnrolled) {
+                    if (techVisible) {
+                        TechnicianControlPanel(
+                            versionLabel = versionLabel,
+                            deviceLabel = deviceLabel,
+                            message = techMessage,
+                            isBusy = techBusy,
+                            onExitToHome = { exitToAndroidHome() },
+                            onForceResync = { forceResyncAndClearMedia() },
+                            onRemoveDeviceOwner = { removeDeviceOwnerLock() },
+                            onUninstall = { requestUninstall() },
+                            onClose = {
+                                technicianPanelVisible.value = false
+                                technicianMessage.value = null
+                            }
+                        )
+                    } else if (!isEnrolled) {
                         PairingScreen(
                             initialServerUrl = keyStoreManager.getServerUrl(),
                             isLoading = pairingLoading,
@@ -249,6 +324,7 @@ class PlayerActivity : ComponentActivity() {
                         val startOffsetMs by remember { currentItemStartOffsetMs }
                         val ticker by remember { tickerState }
                         val showTicker = ticker.enabled && ticker.text.trim().isNotEmpty()
+                        val transfer by remember { transferStatus }
 
                         Box(modifier = Modifier.fillMaxSize()) {
                             Box(
@@ -271,7 +347,12 @@ class PlayerActivity : ComponentActivity() {
                                     }
                                 } else {
                                     val status by remember { manifestStatus }
-                                    ReadyWaitingScreen(status = status)
+                                    ReadyWaitingScreen(
+                                        status = status,
+                                        versionLabel = versionLabel,
+                                        deviceLabel = deviceLabel,
+                                        transfer = transfer
+                                    )
                                 }
                             }
 
@@ -282,6 +363,25 @@ class PlayerActivity : ComponentActivity() {
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
                                         .height(54.dp)
+                                )
+                            }
+
+                            // While ads already play, surface an active transfer
+                            // or a download error without hiding the ad itself.
+                            val transferNow = transfer
+                            if (transferNow != null &&
+                                (transferNow.active || transferNow.errorMessage != null)
+                            ) {
+                                TransferStatusCard(
+                                    status = transferNow,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            bottom = if (showTicker) 70.dp else 16.dp
+                                        )
+                                        .widthIn(max = 560.dp)
                                 )
                             }
 
@@ -380,7 +480,7 @@ class PlayerActivity : ComponentActivity() {
                 startPlaybackPipeline()
 
                 // Auto-enter kiosk if desired
-                if (resp.kioskDesired) {
+                if (resp.kioskDesired && !technicianOverride) {
                     kioskManager.enterKiosk(this@PlayerActivity)
                     isKioskActiveState.value = kioskManager.isKioskActive()
                 }
@@ -554,7 +654,12 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(IDLE_CONTENT_RETRY_MS)
-                if (!isEnrolledState.value || activePlaylist.isNotEmpty()) continue
+                val hasTransferError = transferStatus.value?.errorMessage != null
+                if (!isEnrolledState.value ||
+                    (activePlaylist.isNotEmpty() && !hasTransferError)
+                ) {
+                    continue
+                }
                 withContext(Dispatchers.Main) {
                     if (manifestStatus.value.isNullOrBlank()) {
                         manifestStatus.value = "Checking for new ads…"
@@ -575,6 +680,254 @@ class PlayerActivity : ComponentActivity() {
         super.onResume()
         if (::wifiAutoConnector.isInitialized) {
             wifiAutoConnector.reclaimWifi("app-resume")
+        }
+        if (::kioskManager.isInitialized) {
+            checkUsbMasterKey("app-resume")
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUsbUnlockIntent(intent)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            lastUserInteractionAtMs = SystemClock.elapsedRealtime()
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun handleUsbUnlockIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UsbMasterKeyReceiver.EXTRA_MASTER_KEY_UNLOCK, false) == true) {
+            unlockTechnicianPanel("USB master key verified — kiosk unlocked.")
+        }
+    }
+
+    private fun registerUsbReceiver() {
+        if (usbReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != Intent.ACTION_MEDIA_MOUNTED) return
+                checkUsbMasterKey("media-mounted")
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_MEDIA_MOUNTED).apply {
+            addDataScheme("file")
+        }
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            usbReceiver = receiver
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to register USB media receiver", e)
+        }
+    }
+
+    private fun startUsbWatchdog() {
+        if (usbWatchdogJob?.isActive == true) return
+        usbWatchdogJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(USB_WATCHDOG_INTERVAL_MS)
+                if (technicianPanelVisible.value) continue
+
+                // Full scans are intentionally limited to unlocked/touched
+                // states; while kiosk-locked the manifest MEDIA_MOUNTED
+                // receiver above performs the immediate check.
+                val unlocked = !isKioskActiveState.value
+                val recentlyTouched =
+                    SystemClock.elapsedRealtime() - lastUserInteractionAtMs <= USB_RECENT_INTERACTION_MS
+                if (!unlocked && !recentlyTouched) continue
+
+                if (UsbMasterKeyReceiver.hasMasterKey(applicationContext)) {
+                    withContext(Dispatchers.Main) {
+                        unlockTechnicianPanel("USB master key verified — kiosk unlocked.")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun checkUsbMasterKey(reason: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            if (UsbMasterKeyReceiver.hasMasterKey(applicationContext)) {
+                Log.w(TAG, "USB master key detected ($reason)")
+                withContext(Dispatchers.Main) {
+                    unlockTechnicianPanel("USB master key verified — kiosk unlocked.")
+                }
+            }
+        }
+    }
+
+    /**
+     * Immediately releases LockTask + kiosk flags and opens the full-screen
+     * Technician Control Panel. Called by the USB receiver, onResume, the 5s
+     * watchdog, and the hidden 5-tap + master PIN backup gesture.
+     */
+    private fun unlockTechnicianPanel(message: String) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            technicianOverride = true
+            showPinDialog.value = false
+            pinError.value = null
+            try {
+                if (kioskManager.isKioskActive()) {
+                    kioskManager.exitKiosk(this@PlayerActivity)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "exitKiosk during master unlock failed", e)
+            }
+            try {
+                stopLockTask()
+            } catch (_: Exception) {
+                // Not in lock task mode, or OEM rejected the call.
+            }
+            isKioskActiveState.value = false
+            technicianMessage.value = message
+            technicianPanelVisible.value = true
+        }
+    }
+
+    private fun shortDeviceId(): String {
+        val raw = keyStoreManager.getDeviceId().orEmpty().replace("-", "")
+        return if (raw.isBlank()) "UNPAIRED" else raw.take(8).uppercase(Locale.US)
+    }
+
+    private fun publishTransfer(status: MediaTransferStatus) {
+        runOnUiThread { transferStatus.value = status }
+    }
+
+    private fun scheduleDownloadRetry() {
+        downloadRetryJob?.cancel()
+        downloadRetryJob = lifecycleScope.launch(Dispatchers.IO) {
+            delay(DOWNLOAD_RETRY_DELAY_MS)
+            try {
+                performManifestSync(force = true)
+            } catch (_: Exception) {
+                // The idle retry loop will keep trying.
+            }
+        }
+    }
+
+    private fun exitToAndroidHome() {
+        if (technicianBusy.value) return
+        technicianBusy.value = true
+        technicianMessage.value = "Stopping AdScreen and returning to Android Home…"
+        try {
+            kioskManager.exitKiosk(this)
+        } catch (_: Exception) {
+        }
+        try {
+            stopLockTask()
+        } catch (_: Exception) {
+        }
+        isKioskActiveState.value = false
+        technicianPanelVisible.value = false
+
+        try {
+            finishAffinity()
+        } catch (_: Exception) {
+        }
+
+        try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(homeIntent)
+        } catch (e: Exception) {
+            technicianBusy.value = false
+            technicianMessage.value = "Could not open Android Home: ${e.message ?: "unknown error"}"
+            technicianPanelVisible.value = true
+        }
+    }
+
+    private fun forceResyncAndClearMedia() {
+        if (technicianBusy.value) return
+        technicianBusy.value = true
+        technicianMessage.value = "Clearing media cache and re-syncing…"
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    cacheManager.clearAll()
+                    MediaCacheManager.clear()
+                    localDb.clearCachedManifest()
+                }
+                withContext(Dispatchers.Main) {
+                    activePlaylist.clear()
+                    currentItemIndex.intValue = 0
+                    currentItemStartOffsetMs.value = 0L
+                    transferStatus.value = null
+                    manifestStatus.value = "Media cache cleared. Downloading assigned ads…"
+                }
+
+                withContext(Dispatchers.IO) {
+                    performManifestSync(force = true)
+                }
+
+                technicianMessage.value =
+                    "Re-sync complete. ${activePlaylist.size} playable item(s) ready on this screen."
+            } catch (e: Exception) {
+                technicianMessage.value =
+                    "Re-sync failed: ${e.message ?: "check network and retry"}"
+            } finally {
+                technicianBusy.value = false
+            }
+        }
+    }
+
+    private fun removeDeviceOwnerLock() {
+        if (technicianBusy.value) return
+        technicianBusy.value = true
+        try {
+            val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+            if (dpm.isDeviceOwnerApp(packageName)) {
+                try {
+                    kioskManager.exitKiosk(this)
+                } catch (_: Exception) {
+                }
+                dpm.clearDeviceOwnerApp(packageName)
+                technicianOverride = true
+                isKioskActiveState.value = false
+                technicianMessage.value =
+                    "Device Owner lock removed. This app can no longer force kiosk mode."
+            } else {
+                technicianMessage.value = "This app is not a Device Owner; nothing to remove."
+            }
+        } catch (e: Exception) {
+            technicianMessage.value =
+                "Could not remove Device Owner: ${e.message ?: "unknown error"}"
+        } finally {
+            technicianBusy.value = false
+        }
+    }
+
+    private fun requestUninstall() {
+        if (technicianBusy.value) return
+        try {
+            kioskManager.exitKiosk(this)
+        } catch (_: Exception) {
+        }
+        try {
+            stopLockTask()
+        } catch (_: Exception) {
+        }
+        try {
+            val uninstall = Intent(
+                Intent.ACTION_DELETE,
+                Uri.parse("package:$packageName")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(uninstall)
+        } catch (e: Exception) {
+            technicianMessage.value =
+                "Could not open the uninstaller: ${e.message ?: "unknown error"}"
         }
     }
 
@@ -847,17 +1200,130 @@ class PlayerActivity : ComponentActivity() {
                     localDb.saveCachedManifest(etag, json.encodeToString(manifest))
 
                     // Download every active video/image into the local cache.
-                    // Downloads are atomic (tmp -> final) and hash-verified, so
-                    // a half-written file is never considered playable.
+                    // Downloads use HTTP Range resume + byte-size verification,
+                    // and only atomically rename `.tmp` -> final after success,
+                    // so a half-written file is never considered playable.
                     val activeNames = activeCacheNames(manifest)
+                    val downloadItems = manifest.items.filter { item ->
+                        (item.type == "video" || item.type == "image") &&
+                            !item.url.isNullOrBlank()
+                    }
+                    val totalFiles = downloadItems.size
                     var failedDownloads = 0
-                    manifest.items.forEach { item ->
-                        val url = item.url
-                        if (!url.isNullOrBlank() && (item.type == "video" || item.type == "image")) {
-                            if (cacheManager.downloadAsset(url, item.sha256, item.mediaId) == null) {
-                                failedDownloads++
+                    var lastDownloadError: String? = null
+
+                    if (totalFiles > 0) {
+                        publishTransfer(
+                            MediaTransferStatus(
+                                active = true,
+                                fileIndex = 0,
+                                totalFiles = totalFiles,
+                                fileName = "",
+                                percent = 0,
+                                downloadedBytes = 0L,
+                                totalBytes = 0L,
+                                statusMessage = "Preparing media transfer…"
+                            )
+                        )
+                    }
+
+                    downloadItems.forEachIndexed { index, item ->
+                        val url = item.url ?: return@forEachIndexed
+                        val label = item.title.ifBlank { "Media ${index + 1}" }
+                        val expectedSize = item.sizeBytes?.takeIf { it > 0L }
+
+                        publishTransfer(
+                            MediaTransferStatus(
+                                active = true,
+                                fileIndex = index + 1,
+                                totalFiles = totalFiles,
+                                fileName = label,
+                                percent = 0,
+                                downloadedBytes = 0L,
+                                totalBytes = expectedSize ?: 0L,
+                                statusMessage = "Starting download…"
+                            )
+                        )
+
+                        val result = cacheManager.downloadAssetWithProgress(
+                            downloadUrl = url,
+                            expectedSha256 = item.sha256,
+                            mediaId = item.mediaId,
+                            expectedSizeBytes = expectedSize
+                        ) { downloaded, total ->
+                            val percent = if (total > 0L) {
+                                ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                            } else {
+                                0
                             }
+                            publishTransfer(
+                                MediaTransferStatus(
+                                    active = true,
+                                    fileIndex = index + 1,
+                                    totalFiles = totalFiles,
+                                    fileName = label,
+                                    percent = percent,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = total,
+                                    statusMessage = "Downloading…"
+                                )
+                            )
                         }
+
+                        if (result.file == null) {
+                            failedDownloads += 1
+                            lastDownloadError = result.errorMessage ?: "Download failed"
+                        }
+                    }
+
+                    if (totalFiles > 0) {
+                        if (failedDownloads == 0) {
+                            downloadRetryJob?.cancel()
+                            publishTransfer(
+                                MediaTransferStatus(
+                                    active = false,
+                                    fileIndex = totalFiles,
+                                    totalFiles = totalFiles,
+                                    fileName = "",
+                                    percent = 100,
+                                    downloadedBytes = 0L,
+                                    totalBytes = 0L,
+                                    statusMessage = "Media ready"
+                                )
+                            )
+                        } else {
+                            publishTransfer(
+                                MediaTransferStatus(
+                                    active = false,
+                                    fileIndex = (totalFiles - failedDownloads).coerceAtLeast(0),
+                                    totalFiles = totalFiles,
+                                    fileName = "",
+                                    percent = 0,
+                                    downloadedBytes = 0L,
+                                    totalBytes = 0L,
+                                    statusMessage = "Retrying in 5 seconds…",
+                                    errorMessage = "Download failed: $lastDownloadError"
+                                )
+                            )
+                            scheduleDownloadRetry()
+                        }
+                    } else {
+                        publishTransfer(
+                            MediaTransferStatus(
+                                active = false,
+                                fileIndex = 0,
+                                totalFiles = 0,
+                                fileName = "",
+                                percent = 100,
+                                downloadedBytes = 0L,
+                                totalBytes = 0L,
+                                statusMessage = if (manifest.items.isEmpty()) {
+                                    "No media assigned"
+                                } else {
+                                    "No downloadable media"
+                                }
+                            )
+                        )
                     }
 
                     // Remove files that are no longer in the active playlist,
@@ -876,17 +1342,19 @@ class PlayerActivity : ComponentActivity() {
                         manifestStatus.value = when {
                             manifest.items.isEmpty() -> "Server reports no ads assigned yet"
                             playable.isEmpty() && failedDownloads > 0 ->
-                                "$failedDownloads ad(s) failed to download or decode — retrying every 10 seconds"
+                                "Download failed: ${lastDownloadError ?: "unknown error"} — retrying automatically"
                             playable.isEmpty() -> "Decoding media — retrying every 10 seconds"
                             else -> null
                         }
 
                         // Respect remote kiosk lock state from the client portal.
-                        if (manifest.kioskDesired) {
+                        // The technician override deliberately wins so the
+                        // panel is never hidden by a heartbeat/manifest.
+                        if (manifest.kioskDesired && !technicianOverride) {
                             if (!kioskManager.isKioskActive()) {
                                 kioskManager.enterKiosk(this@PlayerActivity)
                             }
-                        } else if (kioskManager.isKioskActive()) {
+                        } else if (!technicianOverride && kioskManager.isKioskActive()) {
                             kioskManager.exitKiosk(this@PlayerActivity)
                         }
                         isKioskActiveState.value = kioskManager.isKioskActive()
@@ -948,11 +1416,11 @@ class PlayerActivity : ComponentActivity() {
                             // The API always returns a boolean (never null), so
                             // a missing field can no longer kick the device out
                             // of kiosk mode.
-                            if (hb.kioskDesired) {
+                            if (hb.kioskDesired && !technicianOverride) {
                                 if (!kioskManager.isKioskActive()) {
                                     kioskManager.enterKiosk(this@PlayerActivity)
                                 }
-                            } else if (kioskManager.isKioskActive()) {
+                            } else if (!technicianOverride && kioskManager.isKioskActive()) {
                                 kioskManager.exitKiosk(this@PlayerActivity)
                             }
                             isKioskActiveState.value = kioskManager.isKioskActive()
@@ -1000,7 +1468,7 @@ class PlayerActivity : ComponentActivity() {
                     "play" -> {
                         withContext(Dispatchers.Main) {
                             isPausedState.value = false
-                            if (!kioskManager.isKioskActive()) {
+                            if (!technicianOverride && !kioskManager.isKioskActive()) {
                                 kioskManager.enterKiosk(this@PlayerActivity)
                             }
                             isKioskActiveState.value = kioskManager.isKioskActive()
@@ -1025,7 +1493,9 @@ class PlayerActivity : ComponentActivity() {
                     }
                     "enter_kiosk" -> {
                         withContext(Dispatchers.Main) {
-                            kioskManager.enterKiosk(this@PlayerActivity)
+                            if (!technicianOverride) {
+                                kioskManager.enterKiosk(this@PlayerActivity)
+                            }
                             isKioskActiveState.value = kioskManager.isKioskActive()
                         }
                     }
@@ -1115,6 +1585,16 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun handlePinSubmit(pin: String) {
+        // Hidden master technician PIN (5 rapid taps top-left + 842916).
+        // Checked before the server-policy PIN so a lockout cannot trap the
+        // on-site technician.
+        if (pin.trim() == MASTER_TECHNICIAN_PIN) {
+            showPinDialog.value = false
+            pinError.value = null
+            unlockTechnicianPanel("Master PIN accepted — kiosk unlocked.")
+            return
+        }
+
         if (pinVerifier.verifyPin(pin)) {
             showPinDialog.value = false
             pinError.value = null
@@ -1167,6 +1647,15 @@ class PlayerActivity : ComponentActivity() {
             if (::telemetryTracker.isInitialized) {
                 telemetryTracker.stop()
             }
+            usbWatchdogJob?.cancel()
+            downloadRetryJob?.cancel()
+            usbReceiver?.let { receiver ->
+                try {
+                    unregisterReceiver(receiver)
+                } catch (_: Exception) {
+                }
+            }
+            usbReceiver = null
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             networkCallback?.let { cm.unregisterNetworkCallback(it) }
         } catch (_: Exception) {
@@ -1512,15 +2001,32 @@ fun UpdateAvailableDialog(
 }
 
 @Composable
-fun ReadyWaitingScreen(status: String? = null) {
+fun ReadyWaitingScreen(
+    status: String? = null,
+    versionLabel: String = "",
+    deviceLabel: String = "",
+    transfer: MediaTransferStatus? = null
+) {
+    val cardStatus = transfer ?: MediaTransferStatus(
+        active = false,
+        fileIndex = 0,
+        totalFiles = 0,
+        fileName = "",
+        percent = 0,
+        downloadedBytes = 0L,
+        totalBytes = 0L,
+        statusMessage = "Waiting for media assignment"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0F172A))
-            .padding(32.dp),
+            .padding(horizontal = 32.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Spacer(modifier = Modifier.weight(1f))
         Text(
             text = BuildConfig.APP_NAME,
             fontSize = 14.sp,
@@ -1562,6 +2068,332 @@ fun ReadyWaitingScreen(status: String? = null) {
                 color = Color(0xFFFCA5A5),
                 modifier = Modifier.padding(top = 20.dp)
             )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+
+        // High-contrast transfer card stays visible while idle/syncing.
+        TransferStatusCard(
+            status = cardStatus,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 620.dp)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = listOf(versionLabel, "Device $deviceLabel")
+                .filter { it.isNotBlank() }
+                .joinToString(" • "),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF94A3B8)
+        )
+    }
+}
+
+@Composable
+fun TransferStatusCard(
+    status: MediaTransferStatus,
+    modifier: Modifier = Modifier
+) {
+    val accent = when {
+        status.errorMessage != null -> Color(0xFFFCA5A5)
+        status.active -> Color(0xFFFDE047)
+        else -> Color(0xFF4ADE80)
+    }
+
+    Surface(
+        modifier = modifier,
+        color = Color(0xF20B1020),
+        shape = RoundedCornerShape(14.dp),
+        tonalElevation = 8.dp,
+        shadowElevation = 10.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "TRANSFER STATUS",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = accent,
+                    letterSpacing = 1.5.sp
+                )
+                Text(
+                    text = when {
+                        status.errorMessage != null -> "RETRYING"
+                        status.active -> "SYNCING"
+                        else -> "IDLE"
+                    },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+            }
+
+            Text(
+                text = transferHeadline(status),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (status.active || status.totalFiles > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(9.dp)
+                        .background(Color(0xFF1E293B), RoundedCornerShape(5.dp))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(status.percent.coerceIn(0, 100) / 100f)
+                            .fillMaxHeight()
+                            .background(accent, RoundedCornerShape(5.dp))
+                    )
+                }
+            }
+
+            if (status.fileName.isNotBlank()) {
+                Text(
+                    text = status.fileName,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFFCBD5E1),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            val detail = if (status.errorMessage != null) {
+                status.statusMessage ?: "Retrying automatically…"
+            } else {
+                status.statusMessage
+            }
+            if (!detail.isNullOrBlank()) {
+                Text(
+                    text = detail,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (status.errorMessage != null) Color(0xFFFCA5A5) else Color(0xFFCBD5E1)
+                )
+            }
+        }
+    }
+}
+
+private fun transferHeadline(status: MediaTransferStatus): String {
+    if (status.errorMessage != null) return status.errorMessage
+    return when {
+        status.active && status.totalFiles > 0 -> {
+            val bytes = if (status.totalBytes > 0L) {
+                " • ${formatBytes(status.downloadedBytes)} / ${formatBytes(status.totalBytes)}"
+            } else {
+                ""
+            }
+            "Downloading Media (${status.fileIndex} of ${status.totalFiles}): " +
+                "${status.percent.coerceIn(0, 100)}%$bytes"
+        }
+        status.totalFiles > 0 -> "Media ready • ${status.totalFiles} file(s) cached"
+        else -> status.statusMessage ?: "Waiting for media"
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val units = arrayOf("B", "KB", "MB", "GB")
+    var value = bytes.toDouble()
+    var index = 0
+    while (value >= 1024.0 && index < units.lastIndex) {
+        value /= 1024.0
+        index += 1
+    }
+    return if (index == 0) {
+        "$bytes B"
+    } else {
+        String.format(Locale.US, "%.1f %s", value, units[index])
+    }
+}
+
+@Composable
+fun TechnicianControlPanel(
+    versionLabel: String,
+    deviceLabel: String,
+    message: String?,
+    isBusy: Boolean,
+    onExitToHome: () -> Unit,
+    onForceResync: () -> Unit,
+    onRemoveDeviceOwner: () -> Unit,
+    onUninstall: () -> Unit,
+    onClose: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF020617))
+            .padding(24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 72.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "ADSCREEN TECHNICIAN",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Black,
+                color = Color(0xFFF87171),
+                letterSpacing = 3.sp
+            )
+            Text(
+                text = "Technician Control Panel",
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black,
+                color = Color.White
+            )
+            Text(
+                text = "$versionLabel • Device ID $deviceLabel",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF93C5FD)
+            )
+            Text(
+                text = "Master access granted. Kiosk lock, Device Owner restrictions and " +
+                    "media controls are available below. USB storage stays readable.",
+                fontSize = 12.sp,
+                color = Color(0xFFCBD5E1)
+            )
+
+            if (!message.isNullOrBlank()) {
+                Surface(
+                    color = Color(0xFF0B3B2E),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = message,
+                        modifier = Modifier.padding(12.dp),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF86EFAC)
+                    )
+                }
+            }
+
+            TechnicianActionButton(
+                number = "1",
+                title = "Stop App & Exit to Android Home",
+                description = "Releases LockTask/kiosk flags, finishes every AdScreen task, and opens Android Home.",
+                containerColor = Color(0xFFDC2626),
+                enabled = !isBusy,
+                onClick = onExitToHome
+            )
+            TechnicianActionButton(
+                number = "2",
+                title = "Force Re-Sync & Clear Media Cache",
+                description = "Deletes cached media and partial downloads, then fetches the exact assigned playlist again.",
+                containerColor = Color(0xFF2563EB),
+                enabled = !isBusy,
+                onClick = onForceResync
+            )
+            TechnicianActionButton(
+                number = "3",
+                title = "Remove Device Owner Lock",
+                description = "Calls clearDeviceOwnerApp(packageName) when this app is the Device Owner.",
+                containerColor = Color(0xFFD97706),
+                enabled = !isBusy,
+                onClick = onRemoveDeviceOwner
+            )
+            TechnicianActionButton(
+                number = "4",
+                title = "Uninstall / Delete AdScreen Player",
+                description = "Opens the Android package uninstaller for com.adscreen.player.",
+                containerColor = Color(0xFF7F1D1D),
+                enabled = !isBusy,
+                onClick = onUninstall
+            )
+        }
+
+        if (isBusy) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = Color(0xFFFDE047))
+            }
+        }
+
+        TextButton(
+            onClick = onClose,
+            enabled = !isBusy,
+            modifier = Modifier.align(Alignment.BottomEnd)
+        ) {
+            Text(
+                text = "Return to Player",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFFDE047)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TechnicianActionButton(
+    number: String,
+    title: String,
+    description: String,
+    containerColor: Color,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 68.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = Color.White,
+            disabledContainerColor = Color(0xFF1E293B),
+            disabledContentColor = Color(0xFF64748B)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = number,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.width(34.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    text = description,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xCCFFFFFF)
+                )
+            }
         }
     }
 }

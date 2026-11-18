@@ -3,7 +3,8 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkStorageCapacity } from "@/lib/db/quotas";
 import { logAuditEvent } from "@/lib/db/saas-store";
-import { MEDIA_BUCKET, getClientUploadContext, validateClientUploadMetadata } from "@/lib/media/upload";
+import { getStorageProvider } from "@/lib/storage/provider";
+import { getClientUploadContext, validateClientUploadMetadata } from "@/lib/media/upload";
 
 export const dynamic = "force-dynamic";
 
@@ -78,9 +79,8 @@ export async function POST(req: NextRequest) {
     .single();
 
   if (dbError || !mediaRow) {
-    await admin.storage
-      .from(MEDIA_BUCKET)
-      .remove([storagePath])
+    await getStorageProvider()
+      .deleteFile(storagePath)
       .catch(() => undefined);
     return NextResponse.json(
       { error: `Database entry failed: ${dbError?.message || "Unknown database error."}` },

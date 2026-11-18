@@ -347,7 +347,10 @@ export async function getClientPortalData(userId: string) {
       let resolvedUrl = m.url || "";
       if (m.storage_path) {
         try {
-          resolvedUrl = await defaultStorageProvider.getSignedDownloadUrl(m.storage_path, 3600);
+          const storage = defaultStorageProvider;
+          resolvedUrl =
+            storage.getPublicDownloadUrl(m.storage_path) ??
+            (await storage.getSignedDownloadUrl(m.storage_path, 7 * 24 * 3600));
         } catch {
           // Keep existing URL fallback if storage signing fails
         }
