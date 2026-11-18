@@ -1,0 +1,83 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AdScreen User Manual & Video Guide</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 24px; line-height: 1.45; }
+  h1 { margin: 0 0 8px; font-size: 28px; }
+  h2 { margin: 22px 0 8px; font-size: 18px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+  p.lead { margin: 0 0 14px; color: #333; }
+  ul { margin: 8px 0 0 20px; }
+  li { margin: 4px 0; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+  th, td { border: 1px solid #ccc; padding: 8px; vertical-align: top; text-align: left; }
+  th { background: #f3f4f6; }
+  .meta { font-size: 12px; color: #444; margin-bottom: 16px; }
+  .note { background: #fff7ed; border: 1px solid #fed7aa; padding: 10px; border-radius: 6px; margin-top: 10px; }
+  @media print { body { margin: 0; } }
+</style>
+</head>
+<body>
+  <h1>AdScreen User Manual &amp; Video Guide</h1>
+  <p class="lead">Complete 6-step setup and operations guide for AdScreen Android standees (Android 7.0+ / API 24).</p>
+  <div class="meta">Includes: Wi-Fi setup, APK install/update, 6-character pairing, uploads (≤ 30 MB each, 1 GB cloud quota), 500 MB auto-cleaning device cache, scrolling ticker, Proof-of-Play CSV, and troubleshooting.</div>
+
+  <h2>Step 1. Hardware Power-On &amp; Wi-Fi Setup</h2>
+  <ul>
+    <li>Mount the standee, connect power and display cables, and turn the device on.</li>
+    <li>Connect to a stable Wi-Fi network with internet access (avoid captive portals).</li>
+    <li>Keep the device plugged in; the player auto-recovers Wi-Fi after power cuts and resumes playback.</li>
+    <li>Set date/time to automatic and disable battery optimization for AdScreen Player if prompted.</li>
+  </ul>
+
+  <h2>Step 2. Installing / Updating the APK (<a href="https://adscreen-web.vercel.app/download">/download</a>)</h2>
+  <ul>
+    <li>Download the latest signed AdScreen Player APK from <strong>/download</strong>.</li>
+    <li>Allow installation from browser/file manager, install or update, then open the app.</li>
+    <li>Grant required permissions. Release supports <strong>Android 7.0+ (API 24)</strong>.</li>
+    <li>Verify the app reaches the ready/pairing screen and stays online for OTA/update checks.</li>
+  </ul>
+
+  <h2>Step 3. Pairing a Screen With a 6-Character Code</h2>
+  <ul>
+    <li>Sign in at <strong>/client</strong> and click <strong>Add Screen</strong>.</li>
+    <li>Generate a one-time 6-character pairing code (valid for 10 minutes).</li>
+    <li>Enter the code in the Android app to bind the standee to your organization.</li>
+    <li>If the code expires or fails, generate a fresh code and retry on a stable connection.</li>
+  </ul>
+
+  <h2>Step 4. Uploading 1080x1920 Posters &amp; Videos and Starting Ads</h2>
+  <ul>
+    <li>Prepare creative in 1080x1920 portrait. Supported: JPG, PNG, WebP, MP4.</li>
+    <li><strong>Max 30 MB per file.</strong> For larger videos, export a compressed 1080p MP4 (H.264/AAC).</li>
+    <li><strong>Cloud quota: 1 GB (1,024 MB).</strong> Storage Used is calculated from active media items. Deleting media removes the storage object immediately to reclaim quota.</li>
+    <li><strong>Android cache: 500 MB auto-cleaning.</strong> The player prunes files not in the active playlist and evicts LRU files automatically.</li>
+    <li>Select screens, assign content (Same or Different mode), set duration (5–60s), then click <strong>START ADS ON SELECTED SCREENS</strong>.</li>
+  </ul>
+
+  <h2>Step 5. Live Scrolling Ticker Bar &amp; Proof-of-Play CSV Reports</h2>
+  <ul>
+    <li>Enter ticker text, choose speed/direction, target all or selected screens, and click <strong>Save &amp; Update Ticker</strong>.</li>
+    <li>Keep screens online during playback so telemetry is captured accurately.</li>
+    <li>Open Proof-of-Play, choose a date range/screen, and click <strong>Export CSV</strong> for campaign verification and reporting.</li>
+  </ul>
+
+  <h2>Step 6. Quick Troubleshooting Table &amp; Print/Save PDF</h2>
+  <table>
+    <thead>
+      <tr><th>Issue</th><th>What to Check</th><th>Fix</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Standee offline / not syncing</td><td>Power, Wi-Fi, internet, app open</td><td>Reconnect Wi-Fi, wait 30–60s for auto-recovery, refresh portal or sync</td></tr>
+      <tr><td>Pairing code rejected</td><td>One-time code, 6 characters, 10-minute expiry</td><td>Generate a fresh code in /client → Add Screen and retry</td></tr>
+      <tr><td>Upload blocked</td><td>File &gt; 30 MB or total storage would exceed 1,024 MB</td><td>Compress to 1080p MP4 and/or delete unused media to reclaim quota</td></tr>
+      <tr><td>No ads playing</td><td>Screen selected, media assigned, playback started</td><td>Assign ads and click START ADS ON SELECTED SCREENS</td></tr>
+      <tr><td>Cache/storage warning</td><td>Playlist exceeds 500 MB device cache</td><td>Optimize files; player auto-cleans LRU/non-playlist cache, but very large playlists may need reduction</td></tr>
+      <tr><td>Ticker/proof-of-play missing</td><td>Screen online, ticker saved, playback occurred</td><td>Save ticker again, confirm playback, then export Proof-of-Play CSV</td></tr>
+    </tbody>
+  </table>
+  <div class="note"><strong>Print / Save as PDF:</strong> Use your browser print dialog (Ctrl+P) and choose “Save as PDF”. The web manual at <strong>/manual</strong> includes a print-optimized layout and this PDF may also be bundled at <strong>/docs/adscreen-user-manual.pdf</strong>.</div>
+</body>
+</html>

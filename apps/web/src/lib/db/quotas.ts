@@ -7,6 +7,7 @@ import {
   type BillingPlan,
   type PlanStatus,
 } from "@/lib/billing/plans";
+import { CLIENT_STORAGE_QUOTA_BYTES } from "@/lib/media/limits";
 
 export type OrganizationQuota = {
   orgId: string;
@@ -52,6 +53,10 @@ export async function getOrganizationQuota(
 
   if (error || !data) return null;
 
+  const configuredStorage = Number.isFinite(data.max_storage_bytes)
+    ? Number(data.max_storage_bytes)
+    : DEFAULT_MAX_STORAGE_BYTES;
+
   return {
     orgId: data.id,
     plan: normalizePlan(data.plan),
@@ -59,9 +64,7 @@ export async function getOrganizationQuota(
     maxScreens: Number.isFinite(data.max_screens)
       ? Number(data.max_screens)
       : DEFAULT_MAX_SCREENS,
-    maxStorageBytes: Number.isFinite(data.max_storage_bytes)
-      ? Number(data.max_storage_bytes)
-      : DEFAULT_MAX_STORAGE_BYTES,
+    maxStorageBytes: Math.min(configuredStorage, CLIENT_STORAGE_QUOTA_BYTES),
     planExpiryDate: data.plan_expiry_date || null,
   };
 }
@@ -112,8 +115,8 @@ function quotaFailure(
     error = `Screen limit reached (${used}/${limit}). Upgrade your plan to pair more screens.`;
   } else if (code === "STORAGE_LIMIT_REACHED") {
     const usedMb = (used / (1024 * 1024)).toFixed(1);
-    const limitMb = (limit / (1024 * 1024)).toFixed(1);
-    error = `Storage limit exceeded (${usedMb} MB / ${limitMb} MB). Upgrade your plan or remove media.`;
+    const limitMb = Math.round(limit / (1024 * 1024)).toLocaleString("en-US");
+    error = `Storage limit exceeded (${usedMb} MB / ${limitMb} MB). Delete unused media to reclaim space, or contact support to increase your quota.`;
   }
 
   return {

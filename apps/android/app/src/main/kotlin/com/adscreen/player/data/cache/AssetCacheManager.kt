@@ -28,6 +28,31 @@ class AssetCacheManager(
     private val context: Context,
     private val httpClient: OkHttpClient = defaultClient()
 ) {
+    companion object {
+        const val CACHE_SIZE_BYTES: Long = 500L * 1024 * 1024
+
+        /**
+         * Manifest rows without a SHA-256 (common for portal uploads) are
+         * cached under `asset_<mediaId>` in both the download and playback
+         * paths. Previously downloads used this fallback while playback looked
+         * up `null`, so nothing was ever considered playable.
+         */
+        fun cacheFileName(sha256: String?, mediaId: String?): String? {
+            val hash = sha256?.trim()
+            if (!hash.isNullOrEmpty()) return hash
+
+            val id = mediaId?.trim()
+            if (id.isNullOrEmpty()) return null
+            return "asset_$id"
+        }
+
+        /**
+         * Media transfers use longer read timeouts than metadata calls so a
+         * large MP4 can finish over a slow shop connection.
+         */
+        fun defaultClient(): OkHttpClient = MediaCacheManager.createHttpClient()
+    }
+
     private val cacheDir: File = File(context.filesDir, "media_cache").apply {
         if (!exists()) mkdirs()
     }
@@ -198,21 +223,36 @@ class AssetCacheManager(
 
     /**
      * Evicts least-recently-used files from cache when exceeding quota,
-     * protecting currently active manifest files.
+     * protecting currently active manifest files where possible.
      */
-    fun evictLru(protectedSha256s: Set<String>, maxSizeBytes: Long = 2L * 1024 * 1024 * 1024) {
-        val files = cacheDir.listFiles() ?: return
+    fun evictLru(protectedNames: Set<String>, maxSizeBytes: Long = CACHE_SIZE_BYTES) {
+        val files = cacheDir.listFiles()
+            ?.filter { it.isFile && !it.name.endsWith(".tmp") }
+            ?: return
         var totalSize = files.sumOf { it.length() }
 
         if (totalSize <= maxSizeBytes) return
 
         // Sort files by last modified ascending (oldest first)
-        val sortedFiles = files
-            .filter { !protectedSha256s.contains(it.name) && !it.name.endsWith(".tmp") }
-            .sortedBy { it.lastModified() }
+        val sortedFiles = files.sortedBy { it.lastModified() }
 
         for (file in sortedFiles) {
             if (totalSize <= maxSizeBytes) break
+            if (protectedNames.contains(file.name)) continue
+            val length = file.length()
+            if (file.delete()) {
+                totalSize -= length
+            }
+        }
+
+        if (totalSize <= maxSizeBytes) return
+
+        // If the active playlist alone exceeds the hard ceiling, keep active
+        // files but continue evicting oldest remaining files to prevent
+        // unbounded growth from leftovers we could not classify.
+        for (file in sortedFiles) {
+            if (totalSize <= maxSizeBytes) break
+            if (!file.exists()) continue
             val length = file.length()
             if (file.delete()) {
                 totalSize -= length
@@ -258,28 +298,5 @@ class AssetCacheManager(
         is ConnectException -> "Connection refused"
         is InterruptedIOException -> "Transfer interrupted"
         else -> error.message?.takeIf { it.isNotBlank() } ?: "Network error"
-    }
-
-    companion object {
-        /**
-         * Manifest rows without a SHA-256 (common for portal uploads) are
-         * cached under `asset_<mediaId>` in both the download and playback
-         * paths. Previously downloads used this fallback while playback looked
-         * up `null`, so nothing was ever considered playable.
-         */
-        fun cacheFileName(sha256: String?, mediaId: String?): String? {
-            val hash = sha256?.trim()
-            if (!hash.isNullOrEmpty()) return hash
-
-            val id = mediaId?.trim()
-            if (id.isNullOrEmpty()) return null
-            return "asset_$id"
-        }
-
-        /**
-         * Media transfers use longer read timeouts than metadata calls so a
-         * large MP4 can finish over a slow shop connection.
-         */
-        fun defaultClient(): OkHttpClient = MediaCacheManager.createHttpClient()
     }
 }

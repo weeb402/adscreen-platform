@@ -75,22 +75,38 @@ export async function deleteClientMediaAction(mediaId: string) {
     return { error: "Media item not found or permission denied." };
   }
 
-  // Delete from storage (Supabase Storage or the configured S3/R2 bucket).
+  // Delete from storage first so cloud quota is reclaimed immediately.
   if (asset.storage_path) {
-    await getStorageProvider()
-      .deleteFile(asset.storage_path)
-      .catch(() => undefined);
+    try {
+      await getStorageProvider().deleteFile(asset.storage_path);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unknown storage deletion error.";
+      return {
+        error: `Could not delete the media file from storage: ${message}. Please try again so your quota can be reclaimed.`,
+      };
+    }
   }
 
   // playlist_items.media_id is ON DELETE RESTRICT: unlink the asset first.
-  await admin
+  const { error: unlinkError } = await admin
     .from("playlist_items")
     .delete()
     .eq("org_id", member.org_id)
     .eq("media_id", mediaId);
+  if (unlinkError) {
+    return { error: `Could not remove media from playlists: ${unlinkError.message}` };
+  }
 
   // Delete from DB
-  await admin.from("media_assets").delete().eq("id", mediaId).eq("org_id", member.org_id);
+  const { error: deleteError } = await admin
+    .from("media_assets")
+    .delete()
+    .eq("id", mediaId)
+    .eq("org_id", member.org_id);
+  if (deleteError) {
+    return { error: `Could not delete media record: ${deleteError.message}` };
+  }
 
   await logAuditEvent({
     orgId: member.org_id,

@@ -14,12 +14,14 @@ import {
 } from "@/app/client/actions";
 import {
   AlertTriangle,
+  BookOpen,
   Building2,
   CheckCircle2,
   Clock,
   Copy,
   CreditCard,
   HardDrive,
+  HelpCircle,
   Loader2,
   Lock,
   LogOut,
@@ -37,8 +39,15 @@ import {
 } from "lucide-react";
 import { ClientOrganization, MediaItem, StandeeDevice } from "@/lib/types/saas";
 import { ProofOfPlayCard } from "@/components/analytics/ProofOfPlayCard";
+import { TutorialVideoPlayer } from "@/components/TutorialVideoPlayer";
+import {
+  CLIENT_UPLOAD_MAX_BYTES,
+  CLIENT_UPLOAD_ADVICE,
+  CLIENT_STORAGE_QUOTA_BYTES,
+  formatStorageUsageMb,
+} from "@/lib/media/limits";
 
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = CLIENT_UPLOAD_MAX_BYTES;
 const ALLOWED_UPLOAD_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -175,28 +184,36 @@ async function readImageDimensions(
 
 interface ClientPortalProps {
   clientOrg: ClientOrganization;
-  initialScreens: StandeeDevice[];
-  initialMedia: MediaItem[];
+  initialScreens?: StandeeDevice[];
+  initialMedia?: MediaItem[];
+  devices?: StandeeDevice[];
+  mediaItems?: MediaItem[];
   clientEmail: string;
   isPreview?: boolean;
+  hasTutorialVideo?: boolean;
 }
 
 export function ClientPortalDashboard({
   clientOrg,
   initialScreens = EMPTY_SCREENS,
   initialMedia = EMPTY_MEDIA,
+  devices,
+  mediaItems,
   clientEmail,
   isPreview = false,
+  hasTutorialVideo = false,
 }: ClientPortalProps) {
+  const resolvedInitialScreens = devices ?? initialScreens;
+  const resolvedInitialMedia = mediaItems ?? initialMedia;
   const router = useRouter();
-  const [screens, setScreens] = useState<StandeeDevice[]>(initialScreens);
-  const [media, setMedia] = useState<MediaItem[]>(initialMedia);
+  const [screens, setScreens] = useState<StandeeDevice[]>(resolvedInitialScreens);
+  const [media, setMedia] = useState<MediaItem[]>(resolvedInitialMedia);
   const [selectedScreenIds, setSelectedScreenIds] = useState<string[]>(
-    initialScreens.map((s) => s.id)
+    resolvedInitialScreens.map((s) => s.id)
   );
   const [assignmentMode, setAssignmentMode] = useState<AssignmentMode>("same");
   const [sameSelectedMediaIds, setSameSelectedMediaIds] = useState<string[]>(
-    initialMedia.map((m) => m.id)
+    resolvedInitialMedia.map((m) => m.id)
   );
   const [perScreenMediaIds, setPerScreenMediaIds] = useState<Record<string, string[]>>({});
   const [summaries, setSummaries] = useState<Record<string, ScreenSummary>>({});
@@ -204,6 +221,7 @@ export function ClientPortalDashboard({
 
   const [showPairModal, setShowPairModal] = useState(false);
   const [pairScreenName, setPairScreenName] = useState("");
+  const [showHelp, setShowHelp] = useState(false);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [generatingCode, setGeneratingCode] = useState(false);
   const [pairError, setPairError] = useState<string | null>(null);
@@ -968,12 +986,156 @@ export function ClientPortalDashboard({
           )}
         </section>
 
+        {/* SECTION 3: UPLOAD & MANAGE ADS */}
+        <section className="bg-neutral-900/90 border border-neutral-800 rounded-3xl p-6 sm:p-8 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="font-headline font-black text-xl uppercase tracking-tight text-white flex items-center gap-2.5">
+                  <Upload className="w-5 h-5 text-red-500" />
+                  <span>2. Upload &amp; Manage Ads</span>
+                </h2>
+                <span className="text-xs font-mono font-bold bg-neutral-800 text-neutral-300 px-2.5 py-0.5 rounded-full">
+                  {media.length} Ads Loaded
+                </span>
+              </div>
+              <p className="text-xs text-neutral-400 mt-1">
+                Upload original quality JPG, PNG, WebP and MP4 (up to 50 MB each). New uploads are available for assignment immediately.
+              </p>
+            </div>
+            <div>
+              <label
+                className={`inline-flex items-center gap-2 px-5 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-white rounded-full text-xs font-bold transition shadow-sm border border-neutral-700 ${
+                  isSuspended || uploading || storageFull ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                }`}
+                title={storageFull ? "Storage limit reached" : "Upload media"}
+              >
+                {uploading ? <Loader2 className="w-4 h-4 animate-spin text-red-500" /> : <Plus className="w-4 h-4 text-red-500" />}
+                <span>{uploading ? "Uploading Original..." : storageFull ? "Storage Full" : "Upload Photos / Videos"}</span>
+                <input
+                  type="file"
+                  multiple
+                  disabled={isSuspended || uploading || storageFull}
+                  accept="image/jpeg,image/png,image/webp,video/mp4"
+                  onChange={handleFileUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          {(uploading || uploadError) && (
+            <div
+              className={`mb-6 p-4 rounded-2xl bg-neutral-950 border space-y-2 ${
+                uploadError ? "border-red-800/80" : "border-neutral-800"
+              }`}
+            >
+              <div className="flex justify-between gap-4 text-xs text-neutral-400">
+                <span className={uploadError ? "text-red-300" : ""}>
+                  {uploadError ? "Upload failed" : uploadNotice}
+                </span>
+                <span className={`font-mono font-bold shrink-0 ${uploadError ? "text-red-400" : "text-white"}`}>
+                  {uploadProgress}%
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-neutral-800 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${uploadError ? "bg-red-500" : "bg-red-600"}`}
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+              {uploadError && (
+                <div className="flex items-start justify-between gap-3 pt-1">
+                  <p className="text-xs text-red-300 break-words">{uploadError}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUploadError(null);
+                      setUploadNotice(null);
+                      setUploadProgress(0);
+                    }}
+                    className="text-[11px] font-bold text-red-300 hover:text-white underline underline-offset-2 shrink-0 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {media.length === 0 ? (
+            <div className="py-12 px-4 text-center border border-dashed border-neutral-800 rounded-2xl">
+              <Upload className="w-10 h-10 text-neutral-600 mx-auto mb-2" />
+              <h3 className="text-sm font-bold text-white mb-1">No Ads in Library Yet</h3>
+              <p className="text-xs text-neutral-400 max-w-sm mx-auto">
+                Upload your high-resolution banner images or commercial video clips to assign them to screens.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {media.map((ad, idx) => {
+                const isUnder1080p = (ad.width && ad.width < 1920) || (ad.height && ad.height < 1080);
+                return (
+                  <div key={ad.id} className="bg-neutral-950 border border-neutral-800 rounded-2xl overflow-hidden shadow-sm flex flex-col justify-between">
+                    <div className="relative aspect-video bg-black flex items-center justify-center overflow-hidden">
+                      {ad.type === "video" ? (
+                        <video src={ad.url} muted loop autoPlay playsInline className="w-full h-full object-contain" />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={ad.url} alt={ad.title} className="w-full h-full object-contain" />
+                      )}
+                      <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/80 text-[10px] font-bold uppercase tracking-wider text-white">
+                        #{idx + 1} {ad.type}
+                      </div>
+                      {ad.width && ad.height && (
+                        <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/80 text-[10px] font-mono text-neutral-300">
+                          {ad.width}x{ad.height}
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold text-white truncate" title={ad.title}>{ad.title}</h4>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMedia(ad.id)}
+                          className="p-1.5 text-neutral-400 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition shrink-0 cursor-pointer"
+                          title="Remove Ad"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      {isUnder1080p && (
+                        <div className="flex items-center gap-1 text-[11px] text-amber-400 bg-amber-950/40 border border-amber-800/40 px-2 py-1 rounded">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span>Resolution lower than 1080p display</span>
+                        </div>
+                      )}
+                      <div className="pt-2 border-t border-neutral-800/80 flex items-center justify-between text-xs">
+                        <span className="text-[11px] text-neutral-400 font-mono">Duration: {ad.duration_sec}s</span>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateDuration(ad.id, ad.duration_sec)}
+                          className="text-[11px] text-neutral-400 hover:text-white underline cursor-pointer"
+                        >
+                          Change
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+
         {/* MODE TABS: SAME vs DIFFERENT */}
         <section className="bg-neutral-900/90 border border-neutral-800 rounded-3xl p-6 sm:p-8 shadow-sm">
           <div className="mb-5">
             <h2 className="font-headline font-black text-xl uppercase tracking-tight text-white flex items-center gap-2.5">
               <Play className="w-5 h-5 text-red-500" />
-              <span>2. Assign Content to Screens</span>
+              <span>3. Assign Content to Screens</span>
             </h2>
             <p className="text-xs text-neutral-400 mt-1">
               Choose one simple mode: play the same synced ads on selected screens, or give each screen its own content.
@@ -1360,149 +1522,6 @@ export function ClientPortalDashboard({
             </span>
           </div>
         </section>
-        {/* SECTION 3: UPLOAD & MANAGE ADS */}
-        <section className="bg-neutral-900/90 border border-neutral-800 rounded-3xl p-6 sm:p-8 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="font-headline font-black text-xl uppercase tracking-tight text-white flex items-center gap-2.5">
-                  <Upload className="w-5 h-5 text-red-500" />
-                  <span>3. Upload &amp; Manage Ads</span>
-                </h2>
-                <span className="text-xs font-mono font-bold bg-neutral-800 text-neutral-300 px-2.5 py-0.5 rounded-full">
-                  {media.length} Ads Loaded
-                </span>
-              </div>
-              <p className="text-xs text-neutral-400 mt-1">
-                Upload original quality JPG, PNG, WebP and MP4 (up to 50 MB each). New uploads are available for assignment immediately.
-              </p>
-            </div>
-            <div>
-              <label
-                className={`inline-flex items-center gap-2 px-5 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-white rounded-full text-xs font-bold transition shadow-sm border border-neutral-700 ${
-                  isSuspended || uploading || storageFull ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
-                }`}
-                title={storageFull ? "Storage limit reached" : "Upload media"}
-              >
-                {uploading ? <Loader2 className="w-4 h-4 animate-spin text-red-500" /> : <Plus className="w-4 h-4 text-red-500" />}
-                <span>{uploading ? "Uploading Original..." : storageFull ? "Storage Full" : "Upload Photos / Videos"}</span>
-                <input
-                  type="file"
-                  multiple
-                  disabled={isSuspended || uploading || storageFull}
-                  accept="image/jpeg,image/png,image/webp,video/mp4"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-              </label>
-            </div>
-          </div>
-
-          {(uploading || uploadError) && (
-            <div
-              className={`mb-6 p-4 rounded-2xl bg-neutral-950 border space-y-2 ${
-                uploadError ? "border-red-800/80" : "border-neutral-800"
-              }`}
-            >
-              <div className="flex justify-between gap-4 text-xs text-neutral-400">
-                <span className={uploadError ? "text-red-300" : ""}>
-                  {uploadError ? "Upload failed" : uploadNotice}
-                </span>
-                <span className={`font-mono font-bold shrink-0 ${uploadError ? "text-red-400" : "text-white"}`}>
-                  {uploadProgress}%
-                </span>
-              </div>
-              <div className="w-full h-1.5 bg-neutral-800 rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${uploadError ? "bg-red-500" : "bg-red-600"}`}
-                  style={{ width: `${uploadProgress}%` }}
-                />
-              </div>
-              {uploadError && (
-                <div className="flex items-start justify-between gap-3 pt-1">
-                  <p className="text-xs text-red-300 break-words">{uploadError}</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUploadError(null);
-                      setUploadNotice(null);
-                      setUploadProgress(0);
-                    }}
-                    className="text-[11px] font-bold text-red-300 hover:text-white underline underline-offset-2 shrink-0 cursor-pointer"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {media.length === 0 ? (
-            <div className="py-12 px-4 text-center border border-dashed border-neutral-800 rounded-2xl">
-              <Upload className="w-10 h-10 text-neutral-600 mx-auto mb-2" />
-              <h3 className="text-sm font-bold text-white mb-1">No Ads in Library Yet</h3>
-              <p className="text-xs text-neutral-400 max-w-sm mx-auto">
-                Upload your high-resolution banner images or commercial video clips to assign them to screens.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {media.map((ad, idx) => {
-                const isUnder1080p = (ad.width && ad.width < 1920) || (ad.height && ad.height < 1080);
-                return (
-                  <div key={ad.id} className="bg-neutral-950 border border-neutral-800 rounded-2xl overflow-hidden shadow-sm flex flex-col justify-between">
-                    <div className="relative aspect-video bg-black flex items-center justify-center overflow-hidden">
-                      {ad.type === "video" ? (
-                        <video src={ad.url} muted loop autoPlay playsInline className="w-full h-full object-contain" />
-                      ) : (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={ad.url} alt={ad.title} className="w-full h-full object-contain" />
-                      )}
-                      <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/80 text-[10px] font-bold uppercase tracking-wider text-white">
-                        #{idx + 1} {ad.type}
-                      </div>
-                      {ad.width && ad.height && (
-                        <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/80 text-[10px] font-mono text-neutral-300">
-                          {ad.width}x{ad.height}
-                        </div>
-                      )}
-                    </div>
-                    <div className="p-4 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="text-xs font-bold text-white truncate" title={ad.title}>{ad.title}</h4>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMedia(ad.id)}
-                          className="p-1.5 text-neutral-400 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition shrink-0 cursor-pointer"
-                          title="Remove Ad"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      {isUnder1080p && (
-                        <div className="flex items-center gap-1 text-[11px] text-amber-400 bg-amber-950/40 border border-amber-800/40 px-2 py-1 rounded">
-                          <AlertTriangle className="w-3 h-3 shrink-0" />
-                          <span>Resolution lower than 1080p display</span>
-                        </div>
-                      )}
-                      <div className="pt-2 border-t border-neutral-800/80 flex items-center justify-between text-xs">
-                        <span className="text-[11px] text-neutral-400 font-mono">Duration: {ad.duration_sec}s</span>
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateDuration(ad.id, ad.duration_sec)}
-                          className="text-[11px] text-neutral-400 hover:text-white underline cursor-pointer"
-                        >
-                          Change
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
         {/* SECTION 4: PROOF OF PLAY */}
         <ProofOfPlayCard
           endpoint="/api/client/analytics"
@@ -1642,6 +1661,45 @@ export function ClientPortalDashboard({
           </div>
         </section>
       </main>
+
+      {showHelp && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowHelp(false)}>
+          <div className="bg-neutral-900 border border-neutral-800 rounded-3xl p-5 sm:p-7 max-w-4xl w-full shadow-2xl relative max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setShowHelp(false)}
+              className="absolute top-4 right-4 sm:top-5 sm:right-5 text-neutral-400 hover:text-white transition cursor-pointer z-10"
+              aria-label="Close help"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <div className="pr-8">
+              <div className="inline-flex items-center gap-2 rounded-full border border-red-700/40 bg-red-950/40 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-red-300 mb-4">
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>Help &amp; Setup Guide</span>
+              </div>
+              <h3 className="font-headline font-black text-xl sm:text-2xl uppercase tracking-tight text-white mb-2">User Manual &amp; Video Guide</h3>
+              <p className="text-sm text-neutral-400 mb-5 max-w-2xl">
+                Follow the 6-step setup, watch the walkthrough, or open the full printable manual for Wi-Fi setup, APK install, pairing, uploads, ticker, proof-of-play, and troubleshooting.
+              </p>
+              <div className="flex flex-wrap gap-2 mb-6">
+                <Link href="/manual" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition">
+                  <BookOpen className="w-4 h-4" />
+                  <span>Open Full Manual</span>
+                </Link>
+                <Link href="/download" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-white text-xs font-bold transition">
+                  <Monitor className="w-4 h-4" />
+                  <span>Download APK</span>
+                </Link>
+              </div>
+            </div>
+            <TutorialVideoPlayer
+              videoSrc={hasTutorialVideo ? "/tutorials/adscreen-tutorial.mp4" : null}
+              className="mt-2"
+            />
+          </div>
+        </div>
+      )}
 
       {showPairModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">

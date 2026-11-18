@@ -11,10 +11,15 @@ console.log("--- Running Media Validation & Safety Unit Tests ---");
 
 // 1. File Size Validation
 assert.strictEqual(validateFileSize(1024).valid, true, "1KB should be valid");
-assert.strictEqual(validateFileSize(52428800).valid, true, "50MB should be valid");
-assert.strictEqual(validateFileSize(52428801).valid, false, "50MB + 1 byte should fail");
+assert.strictEqual(validateFileSize(30 * 1024 * 1024).valid, true, "30MB should be valid");
+assert.strictEqual(validateFileSize(30 * 1024 * 1024 + 1).valid, false, "30MB + 1 byte should fail");
+assert.strictEqual(validateFileSize(52428800).valid, false, "50MB should now fail (30MB cap)");
 assert.strictEqual(validateFileSize(0).valid, false, "0 bytes should fail");
-console.log("✓ File size limits verified (50MB cap enforced).");
+assert.ok(
+  String(validateFileSize(30 * 1024 * 1024 + 1).error || "").includes("compressed 1080p MP4"),
+  "Oversized upload error should recommend compressed 1080p MP4"
+);
+console.log("✓ File size limits verified (30MB cap enforced with compression advice).");
 
 // 2. MIME Type Validation
 assert.strictEqual(validateMimeType("video/mp4").valid, true);
@@ -65,5 +70,5 @@ assert.strictEqual(validateInstagramUrl("https://evil-instagram.com/p/abc").vali
 console.log("✓ Instagram embed validation verified.");
 
 console.log("\n=================================================");
-console.log("ALL PHASE 3 MEDIA VALIDATION TESTS PASSED (5/5)");
+console.log("ALL MEDIA VALIDATION TESTS PASSED");
 console.log("=================================================\n");

@@ -3,7 +3,7 @@ export type BillingPlan = "starter" | "standard" | "enterprise" | "custom";
 export type PlanStatus = "active" | "trialing" | "past_due" | "suspended";
 
 export const DEFAULT_MAX_SCREENS = 5;
-export const DEFAULT_MAX_STORAGE_BYTES = 5 * 1024 * 1024 * 1024;
+export const DEFAULT_MAX_STORAGE_BYTES = 1024 * 1024 * 1024; // 1 GB cloud quota
 
 export const PLAN_CATALOG: Record<
   BillingPlan,
@@ -12,17 +12,17 @@ export const PLAN_CATALOG: Record<
   starter: {
     label: "Starter",
     maxScreens: 2,
-    maxStorageBytes: 1 * 1024 * 1024 * 1024,
+    maxStorageBytes: 1024 * 1024 * 1024,
   },
   standard: {
     label: "Standard",
     maxScreens: 5,
-    maxStorageBytes: 5 * 1024 * 1024 * 1024,
+    maxStorageBytes: 1024 * 1024 * 1024,
   },
   enterprise: {
     label: "Enterprise",
     maxScreens: 25,
-    maxStorageBytes: 50 * 1024 * 1024 * 1024,
+    maxStorageBytes: 1024 * 1024 * 1024,
   },
   custom: {
     label: "Custom",

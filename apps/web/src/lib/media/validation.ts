@@ -1,4 +1,4 @@
-export const DEFAULT_MAX_UPLOAD_BYTES = 52428800; // 50MB
+export const DEFAULT_MAX_UPLOAD_BYTES = 30 * 1024 * 1024; // 30 MB
 
 export const ALLOWED_MIME_TYPES = [
   "video/mp4",
@@ -16,7 +16,10 @@ export function validateFileSize(sizeBytes: number, maxBytes: number = DEFAULT_M
   }
   if (sizeBytes > maxBytes) {
     const maxMb = Math.round(maxBytes / (1024 * 1024));
-    return { valid: false, error: `File exceeds maximum allowed size of ${maxMb}MB.` };
+    return {
+      valid: false,
+      error: `File exceeds maximum allowed size of ${maxMb} MB. For larger videos, export a compressed 1080p MP4 (H.264/AAC) and try again.`,
+    };
   }
   return { valid: true };
 }

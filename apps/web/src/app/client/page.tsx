@@ -1,4 +1,6 @@
 import { redirect } from "next/navigation";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { createClient } from "@/lib/supabase/server";
 import { getClientPortalData } from "@/lib/db/saas-store";
 import { ClientPortalDashboard } from "@/components/client/ClientPortalDashboard";
@@ -42,13 +44,18 @@ export default async function ClientPage(props: {
     );
   }
 
+  const hasTutorialVideo = existsSync(
+    path.join(process.cwd(), "public", "tutorials", "adscreen-tutorial.mp4")
+  );
+
   return (
     <ClientPortalDashboard
       clientOrg={data.clientOrg}
-      initialScreens={data.devices}
-      initialMedia={data.mediaItems}
-      clientEmail=""
+      devices={data.devices}
+      mediaItems={data.mediaItems}
+      clientEmail={user.email || ""}
       isPreview={isSuperAdmin && isPreview}
+      hasTutorialVideo={hasTutorialVideo}
     />
   );
 }

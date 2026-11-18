@@ -32,33 +32,44 @@ class KeyStoreManager(context: Context) {
     }
 
     private fun createEncryptedPrefs(context: Context): SharedPreferences {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-
         return try {
-            EncryptedSharedPreferences.create(
-                context,
-                ENCRYPTED_PREFS_NAME,
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
-        } catch (e: Exception) {
-            // Corrupted encrypted prefs (e.g. keystore reset): start fresh so
-            // the app can still boot and re-pair instead of crashing on launch.
-            context.deleteSharedPreferences(ENCRYPTED_PREFS_NAME)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                val dir = File(context.applicationInfo.dataDir, "shared_prefs")
-                File(dir, "$ENCRYPTED_PREFS_NAME.xml.bak").delete()
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+
+            try {
+                EncryptedSharedPreferences.create(
+                    context,
+                    ENCRYPTED_PREFS_NAME,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            } catch (t: Throwable) {
+                // Corrupted encrypted prefs (e.g. keystore reset): start fresh so
+                // the app can still boot and re-pair instead of crashing on launch.
+                context.deleteSharedPreferences(ENCRYPTED_PREFS_NAME)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    val dir = File(context.applicationInfo.dataDir, "shared_prefs")
+                    File(dir, "$ENCRYPTED_PREFS_NAME.xml.bak").delete()
+                }
+                try {
+                    EncryptedSharedPreferences.create(
+                        context,
+                        ENCRYPTED_PREFS_NAME,
+                        masterKey,
+                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                    )
+                } catch (retry: Throwable) {
+                    context.getSharedPreferences(ENCRYPTED_PREFS_NAME, Context.MODE_PRIVATE)
+                }
             }
-            EncryptedSharedPreferences.create(
-                context,
-                ENCRYPTED_PREFS_NAME,
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
+        } catch (t: Throwable) {
+            // Android 7.0/7.1 devices can fail to initialize the Keystore or
+            // EncryptedSharedPreferences. Fall back to plain private storage so
+            // enrollment and playback can continue instead of crashing at startup.
+            context.getSharedPreferences(ENCRYPTED_PREFS_NAME, Context.MODE_PRIVATE)
         }
     }
 

@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import {
   ArrowRight,
+  BookOpen,
   Check,
   CheckCircle2,
   Cpu,
@@ -29,6 +32,7 @@ import {
 } from "@/lib/releases";
 import { CopyShaButton } from "./CopyShaButton";
 import { ReleaseArchive } from "./ReleaseArchive";
+import { TutorialVideoPlayer } from "@/components/TutorialVideoPlayer";
 
 const latest = LATEST_ANDROID_RELEASE;
 
@@ -92,6 +96,10 @@ const requirements = [
 ];
 
 export default function DownloadPage() {
+  const hasTutorialVideo = existsSync(
+    path.join(process.cwd(), "public", "tutorials", "adscreen-tutorial.mp4")
+  );
+
   return (
     <div className="min-h-screen bg-[#070A12] text-white selection:bg-[#D60002] selection:text-white">
       <header className="border-b border-white/10 bg-[#070A12]/90 backdrop-blur-xl">
@@ -104,13 +112,23 @@ export default function DownloadPage() {
               AdScreen
             </span>
           </Link>
-          <Link
-            href="/login"
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-white transition hover:border-white/30 hover:bg-white/10"
-          >
-            Client Login
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+          <nav className="flex items-center gap-2">
+            <Link
+              href="/manual"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-white transition hover:border-white/30 hover:bg-white/10"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">User Manual &amp; Video Guide</span>
+              <span className="sm:hidden">Manual</span>
+            </Link>
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-white transition hover:border-white/30 hover:bg-white/10"
+            >
+              Client Login
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </nav>
         </div>
       </header>
 
@@ -242,6 +260,13 @@ export default function DownloadPage() {
         </section>
 
         <ReleaseArchive />
+
+        <section className="mt-10">
+          <TutorialVideoPlayer
+            videoSrc={hasTutorialVideo ? "/tutorials/adscreen-tutorial.mp4" : null}
+            className="border-white/10 bg-white/[0.03]"
+          />
+        </section>
 
         <section className="mt-10 rounded-3xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
           <div className="flex items-center justify-between gap-3">

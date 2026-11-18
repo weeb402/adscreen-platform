@@ -118,6 +118,7 @@ private const val IDLE_CONTENT_RETRY_MS = 10_000L
 private const val DOWNLOAD_RETRY_DELAY_MS = 5_000L
 private const val USB_WATCHDOG_INTERVAL_MS = 5_000L
 private const val USB_RECENT_INTERACTION_MS = 15_000L
+private const val ANDROID_MEDIA_CACHE_LIMIT_BYTES = 500L * 1024L * 1024L
 private const val TAG = "PlayerActivity"
 
 /** Exact backup master PIN accepted by the hidden 5-tap admin gesture. */
@@ -136,7 +137,8 @@ data class MediaTransferStatus(
     val downloadedBytes: Long,
     val totalBytes: Long,
     val statusMessage: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val warningMessage: String? = null
 )
 
 class PlayerActivity : ComponentActivity() {
@@ -167,8 +169,9 @@ class PlayerActivity : ComponentActivity() {
     /** Visible on the idle "Ready — Waiting for Content" screen. */
     private val manifestStatus = mutableStateOf<String?>(null)
 
-    // v1.3.4 media transfer status + technician master unlock
+    // v1.3.4+ media transfer status + technician master unlock
     private val transferStatus = mutableStateOf<MediaTransferStatus?>(null)
+    private val playlistWarningState = mutableStateOf<String?>(null)
     private val technicianPanelVisible = mutableStateOf(false)
     private val technicianMessage = mutableStateOf<String?>(null)
     private val technicianBusy = mutableStateOf(false)
@@ -325,6 +328,7 @@ class PlayerActivity : ComponentActivity() {
                         val ticker by remember { tickerState }
                         val showTicker = ticker.enabled && ticker.text.trim().isNotEmpty()
                         val transfer by remember { transferStatus }
+                        val playlistWarning by remember { playlistWarningState }
 
                         Box(modifier = Modifier.fillMaxSize()) {
                             Box(
@@ -345,13 +349,22 @@ class PlayerActivity : ComponentActivity() {
                                             }
                                         )
                                     }
+                                    if (!playlistWarning.isNullOrBlank()) {
+                                        PlaylistCacheWarningBadge(
+                                            message = playlistWarning!!,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 16.dp, end = 16.dp)
+                                        )
+                                    }
                                 } else {
                                     val status by remember { manifestStatus }
                                     ReadyWaitingScreen(
                                         status = status,
                                         versionLabel = versionLabel,
                                         deviceLabel = deviceLabel,
-                                        transfer = transfer
+                                        transfer = transfer,
+                                        playlistWarning = playlistWarning
                                     )
                                 }
                             }
@@ -553,6 +566,19 @@ class PlayerActivity : ComponentActivity() {
             if (item.type != "video" && item.type != "image") return@mapNotNull null
             item.sha256?.takeIf { it.isNotBlank() } ?: "asset_${item.mediaId}"
         }.toSet()
+
+    private fun playlistDownloadBytes(manifest: ManifestResponse): Long =
+        manifest.items
+            .asSequence()
+            .filter { (it.type == "video" || it.type == "image") && !it.url.isNullOrBlank() }
+            .mapNotNull { it.sizeBytes?.takeIf { size -> size > 0L } }
+            .sum()
+
+    private fun playlistCacheWarning(playlistBytes: Long): String? {
+        if (playlistBytes <= ANDROID_MEDIA_CACHE_LIMIT_BYTES) return null
+        val mb = (playlistBytes + (1024L * 1024L) - 1L) / (1024L * 1024L)
+        return "Warning: This playlist is about ${mb} MB and exceeds the 500 MB on-device cache. Playback will continue, but some media may need to re-download."
+    }
 
     private fun loadCachedTicker(): TickerConfig {
         val raw = keyStoreManager.getTickerConfig() ?: return TickerConfig()
@@ -1204,6 +1230,18 @@ class PlayerActivity : ComponentActivity() {
                     // and only atomically rename `.tmp` -> final after success,
                     // so a half-written file is never considered playable.
                     val activeNames = activeCacheNames(manifest)
+                    val playlistBytes = playlistDownloadBytes(manifest)
+                    val playlistWarning = playlistCacheWarning(playlistBytes)
+                    withContext(Dispatchers.Main) {
+                        playlistWarningState.value = playlistWarning
+                    }
+
+                    // Before new downloads, remove files not in the active playlist
+                    // and evict oldest non-active files to stay under the 500 MB
+                    // on-device cache ceiling. Active playlist files are protected.
+                    cacheManager.pruneStale(activeNames)
+                    cacheManager.evictLru(activeNames, ANDROID_MEDIA_CACHE_LIMIT_BYTES)
+
                     val downloadItems = manifest.items.filter { item ->
                         (item.type == "video" || item.type == "image") &&
                             !item.url.isNullOrBlank()
@@ -1222,7 +1260,8 @@ class PlayerActivity : ComponentActivity() {
                                 percent = 0,
                                 downloadedBytes = 0L,
                                 totalBytes = 0L,
-                                statusMessage = "Preparing media transfer…"
+                                statusMessage = "Preparing media transfer.",
+                                warningMessage = playlistWarning
                             )
                         )
                     }
@@ -1241,7 +1280,8 @@ class PlayerActivity : ComponentActivity() {
                                 percent = 0,
                                 downloadedBytes = 0L,
                                 totalBytes = expectedSize ?: 0L,
-                                statusMessage = "Starting download…"
+                                statusMessage = "Starting download.",
+                                warningMessage = playlistWarning
                             )
                         )
 
@@ -1265,7 +1305,8 @@ class PlayerActivity : ComponentActivity() {
                                     percent = percent,
                                     downloadedBytes = downloaded,
                                     totalBytes = total,
-                                    statusMessage = "Downloading…"
+                                    statusMessage = "Downloading.",
+                                    warningMessage = playlistWarning
                                 )
                             )
                         }
@@ -1275,6 +1316,10 @@ class PlayerActivity : ComponentActivity() {
                             lastDownloadError = result.errorMessage ?: "Download failed"
                         }
                     }
+
+                    // Enforce the 500 MB hard ceiling again after downloads.
+                    cacheManager.pruneStale(activeNames)
+                    cacheManager.evictLru(activeNames, ANDROID_MEDIA_CACHE_LIMIT_BYTES)
 
                     if (totalFiles > 0) {
                         if (failedDownloads == 0) {
@@ -1288,7 +1333,8 @@ class PlayerActivity : ComponentActivity() {
                                     percent = 100,
                                     downloadedBytes = 0L,
                                     totalBytes = 0L,
-                                    statusMessage = "Media ready"
+                                    statusMessage = "Media ready",
+                                    warningMessage = playlistWarning
                                 )
                             )
                         } else {
@@ -1301,8 +1347,9 @@ class PlayerActivity : ComponentActivity() {
                                     percent = 0,
                                     downloadedBytes = 0L,
                                     totalBytes = 0L,
-                                    statusMessage = "Retrying in 5 seconds…",
-                                    errorMessage = "Download failed: $lastDownloadError"
+                                    statusMessage = "Retrying in 5 seconds.",
+                                    errorMessage = "Download failed: $lastDownloadError",
+                                    warningMessage = playlistWarning
                                 )
                             )
                             scheduleDownloadRetry()
@@ -1321,15 +1368,11 @@ class PlayerActivity : ComponentActivity() {
                                     "No media assigned"
                                 } else {
                                     "No downloadable media"
-                                }
+                                },
+                                warningMessage = playlistWarning
                             )
                         )
                     }
-
-                    // Remove files that are no longer in the active playlist,
-                    // then keep the remaining cache under its size quota.
-                    cacheManager.pruneStale(activeNames)
-                    cacheManager.evictLru(activeNames)
 
                     val playable = playableItems(manifest)
 
@@ -1363,6 +1406,19 @@ class PlayerActivity : ComponentActivity() {
                 is DeviceApiClient.ManifestResult.NotModified -> {
                     // Cache is fresh, nothing to change. A forced sync uses no ETag,
                     // so this only happens for ordinary periodic checks.
+                    val cachedManifest = localDb.getCachedManifest()?.second?.let { cachedJson ->
+                        runCatching { json.decodeFromString<ManifestResponse>(cachedJson) }.getOrNull()
+                    }
+                    if (cachedManifest != null) {
+                        val warning = playlistCacheWarning(playlistDownloadBytes(cachedManifest))
+                        withContext(Dispatchers.Main) {
+                            playlistWarningState.value = warning
+                            val current = transferStatus.value
+                            if (current != null && current.warningMessage != warning) {
+                                transferStatus.value = current.copy(warningMessage = warning)
+                            }
+                        }
+                    }
                 }
                 is DeviceApiClient.ManifestResult.Error -> {
                     if (res.exception is DeviceUnpairedException) {
@@ -2005,9 +2061,10 @@ fun ReadyWaitingScreen(
     status: String? = null,
     versionLabel: String = "",
     deviceLabel: String = "",
-    transfer: MediaTransferStatus? = null
+    transfer: MediaTransferStatus? = null,
+    playlistWarning: String? = null
 ) {
-    val cardStatus = transfer ?: MediaTransferStatus(
+    val cardStatus = (transfer ?: MediaTransferStatus(
         active = false,
         fileIndex = 0,
         totalFiles = 0,
@@ -2016,7 +2073,10 @@ fun ReadyWaitingScreen(
         downloadedBytes = 0L,
         totalBytes = 0L,
         statusMessage = "Waiting for media assignment"
-    )
+    )).let { base ->
+        if (playlistWarning.isNullOrBlank() || !base.warningMessage.isNullOrBlank()) base
+        else base.copy(warningMessage = playlistWarning)
+    }
 
     Column(
         modifier = Modifier
@@ -2060,6 +2120,15 @@ fun ReadyWaitingScreen(
             color = Color(0xFF64748B),
             modifier = Modifier.padding(top = 4.dp)
         )
+        if (!playlistWarning.isNullOrBlank()) {
+            PlaylistCacheWarningBadge(
+                message = playlistWarning,
+                modifier = Modifier
+                    .padding(top = 18.dp)
+                    .widthIn(max = 620.dp)
+                    .fillMaxWidth()
+            )
+        }
         if (!status.isNullOrBlank()) {
             Text(
                 text = status,
@@ -2082,14 +2151,13 @@ fun ReadyWaitingScreen(
         Text(
             text = listOf(versionLabel, "Device $deviceLabel")
                 .filter { it.isNotBlank() }
-                .joinToString(" • "),
+                .joinToString(" ? "),
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             color = Color(0xFF94A3B8)
         )
     }
 }
-
 @Composable
 fun TransferStatusCard(
     status: MediaTransferStatus,
@@ -2136,6 +2204,14 @@ fun TransferStatusCard(
                 )
             }
 
+            if (!status.warningMessage.isNullOrBlank()) {
+                PlaylistCacheWarningBadge(
+                    message = status.warningMessage,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             Text(
                 text = transferHeadline(status),
                 fontSize = 15.sp,
@@ -2173,7 +2249,7 @@ fun TransferStatusCard(
             }
 
             val detail = if (status.errorMessage != null) {
-                status.statusMessage ?: "Retrying automatically…"
+                status.statusMessage ?: "Retrying automatically."
             } else {
                 status.statusMessage
             }
@@ -2188,7 +2264,6 @@ fun TransferStatusCard(
         }
     }
 }
-
 private fun transferHeadline(status: MediaTransferStatus): String {
     if (status.errorMessage != null) return status.errorMessage
     return when {
@@ -2219,6 +2294,32 @@ private fun formatBytes(bytes: Long): String {
         "$bytes B"
     } else {
         String.format(Locale.US, "%.1f %s", value, units[index])
+    }
+}
+
+@Composable
+fun PlaylistCacheWarningBadge(
+    message: String,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val paddingH = if (compact) 10.dp else 12.dp
+    val paddingV = if (compact) 6.dp else 8.dp
+    val fontSize = if (compact) 11.sp else 12.sp
+    Surface(
+        modifier = modifier,
+        color = Color(0xFF422006),
+        shape = RoundedCornerShape(10.dp),
+        tonalElevation = 2.dp,
+        shadowElevation = 2.dp
+    ) {
+        Text(
+            text = message,
+            modifier = Modifier.padding(horizontal = paddingH, vertical = paddingV),
+            fontSize = fontSize,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFFFDE68A)
+        )
     }
 }
 

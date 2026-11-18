@@ -7,6 +7,7 @@ import {
   normalizePlan,
   normalizePlanStatus,
 } from "@/lib/billing/plans";
+import { CLIENT_STORAGE_QUOTA_BYTES } from "@/lib/media/limits";
 import crypto from "node:crypto";
 import {
   ClientOrganization,
@@ -254,8 +255,10 @@ export async function getClientPortalData(userId: string) {
   const { data: userData } = await admin.auth.admin.getUserById(userId);
   const meta = userData?.user?.user_metadata || {};
 
-  const maxStorageBytes =
-    Number(org.max_storage_bytes) || DEFAULT_MAX_STORAGE_BYTES;
+  const maxStorageBytes = Math.min(
+    Number(org.max_storage_bytes) || DEFAULT_MAX_STORAGE_BYTES,
+    CLIENT_STORAGE_QUOTA_BYTES
+  );
   const maxScreens = Number(org.max_screens) || 5;
   const planStatus = normalizePlanStatus(org.plan_status ?? meta.status);
   const planExpiryDate =

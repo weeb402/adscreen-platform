@@ -1,8 +1,13 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  CLIENT_UPLOAD_ADVICE,
+  CLIENT_UPLOAD_MAX_BYTES,
+  CLIENT_UPLOAD_SIZE_ERROR,
+} from "@/lib/media/limits";
 
 export const MEDIA_BUCKET = "media";
-export const CLIENT_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
+export { CLIENT_UPLOAD_MAX_BYTES };
 export const CLIENT_UPLOAD_MIME_TYPES = [
   "image/jpeg",
   "image/png",
@@ -147,9 +152,7 @@ export function validateClientUploadMetadata(input: {
   if (size > CLIENT_UPLOAD_MAX_BYTES) {
     return {
       ok: false,
-      error: `File exceeds the maximum allowed size of ${Math.round(
-        CLIENT_UPLOAD_MAX_BYTES / (1024 * 1024)
-      )} MB.`,
+      error: CLIENT_UPLOAD_SIZE_ERROR,
     };
   }
 
