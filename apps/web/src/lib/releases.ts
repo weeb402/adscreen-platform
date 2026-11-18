@@ -82,10 +82,40 @@ export function prependRelease(
 
 export const ANDROID_RELEASES: AndroidRelease[] = [
   defineRelease({
+    version: "1.3.4",
+    versionCode: 10,
+    releaseDate: "2026-11-18",
+    badge: "Latest • Recommended",
+    buildType: "Signed Release (R8 Hardened)",
+    bestFor:
+      "Every unattended standee that needs reliable large-media transfers, instant assignment playback, on-screen sync progress, and an on-site USB technician kill-switch.",
+    highlights: [
+      "Resumable HTTP Range media downloads with 15-second connect / 60-second read timeouts, 64 KB streaming, `.tmp` → final atomic rename, byte-size and SHA-256 verification, so partial files never play.",
+      "High-contrast Transfer Status Card on idle and sync screens: file x of y, percent, MB downloaded / total, filename, retry/error text, and automatic retry every 5 seconds.",
+      "Assignment now activates every screen immediately: tenant-safe playlist writes, kiosk_active/kiosk_desired, paused=false, play + sync_now commands, and state: playing responses.",
+      "Manifest URLs prefer non-expiring public URLs and fall back to 7-day presigned links; optional S3-compatible storage (Cloudflare R2 / Backblaze B2) with automatic Supabase fallback.",
+      "USB master kill-switch: an adscreen_master.key file on any mounted pen drive releases LockTask and opens the full-screen Technician Control Panel; backup is 5 rapid taps + PIN 842916.",
+      "Technician panel can stop to Android Home, force re-sync and clear media cache, remove Device Owner lock, or uninstall the player. USB media stays readable at all times.",
+      "Idle and technician screens always show v1.3.4 (Build 10) and the short device ID.",
+    ],
+    improvementsOverPrevious: [
+      "Fixes larger MP4 transfers that truncated or stalled at short read timeouts, leaving the screen on Ready.",
+      "Fixes screens showing playing ads in /client while the device had not received the assigned items.",
+      "Gives on-site staff a documented USB key and PIN escape hatch without restricting USB storage.",
+    ],
+    downloadUrl: releaseArchiveUrl("1.3.4"),
+    sizeBytes: 3875776,
+    sha256: "3471fc9ad01d061d7ae5eb4e6b9e718eaeba681ace39d3d8e264f41fdbb8041f",
+    downloadAvailable: true,
+    filterTags: ["latest", "ota", "sync"],
+    installNote:
+      "Signed with the production release key (b250d635…) so Device Owner screens update silently in place.",
+  }),
+  defineRelease({
     version: "1.3.3",
     versionCode: 9,
     releaseDate: "2026-11-17",
-    badge: "Latest • Recommended",
+    badge: "Stable",
     buildType: "Signed Release (R8 Hardened)",
     bestFor:
       "Every unattended standee that needs reliable content sync, always-on Wi-Fi, and auditable proof of ad playback.",
