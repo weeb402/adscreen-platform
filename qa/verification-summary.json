@@ -1,0 +1,165 @@
+{
+  "checks": {
+    "hero": {
+      "lineCount": 3,
+      "lines": [
+        "TURN ANY",
+        "SCREEN INTO",
+        "AN AD SCREEN"
+      ],
+      "subheadVisible": true,
+      "buttonsInsideViewport": true,
+      "heroCardVw": 48,
+      "heroCardWidthPx": 691
+    },
+    "marqueeFull": {
+      "marqueeT0": "matrix(1, 0, 0, 1, -78.9506, 0)",
+      "marqueeT1": "matrix(1, 0, 0, 1, -205.694, 0)",
+      "moves": true
+    },
+    "controls": {
+      "totalContainers": 5,
+      "allSingleButton": true,
+      "details": [
+        {
+          "index": 0,
+          "buttonCount": 1
+        },
+        {
+          "index": 1,
+          "buttonCount": 1
+        },
+        {
+          "index": 2,
+          "buttonCount": 1
+        },
+        {
+          "index": 3,
+          "buttonCount": 1
+        },
+        {
+          "index": 4,
+          "buttonCount": 1
+        }
+      ]
+    },
+    "textIntegrity": {
+      "forbiddenViolations": [],
+      "captionCount": 1,
+      "captionSingle": true
+    },
+    "navStyles": {
+      "maskImage": "none",
+      "mixBlendMode": "normal",
+      "backdropFilter": "none",
+      "background": "rgba(255, 255, 255, 0.96)",
+      "boxShadow": "rgba(0, 0, 0, 0.1) 0px 6px 24px 0px"
+    },
+    "marqueeReduce": {
+      "marqueeRedT0": "matrix(1, 0, 0, 1, -49.8694, 0)",
+      "marqueeRedT1": "matrix(1, 0, 0, 1, -49.8694, 0)",
+      "paused": true
+    },
+    "overlaps": [
+      {
+        "viewport": 1440,
+        "found": true,
+        "intersects": false,
+        "containsStarted": true,
+        "headingRight": 757,
+        "cardLeft": 805
+      },
+      {
+        "viewport": 1100,
+        "found": true,
+        "intersects": false,
+        "containsStarted": true,
+        "headingRight": 427,
+        "cardLeft": 475
+      },
+      {
+        "viewport": 820,
+        "found": true,
+        "intersects": false,
+        "containsStarted": true,
+        "headingRight": 771,
+        "cardLeft": 49
+      },
+      {
+        "viewport": 390,
+        "found": true,
+        "intersects": false,
+        "containsStarted": true,
+        "headingRight": 362,
+        "cardLeft": 28
+      }
+    ],
+    "horizontalScroll": [
+      {
+        "width": 320,
+        "noHorizontalScroll": true
+      },
+      {
+        "width": 390,
+        "noHorizontalScroll": true
+      },
+      {
+        "width": 820,
+        "noHorizontalScroll": true
+      },
+      {
+        "width": 1100,
+        "noHorizontalScroll": true
+      },
+      {
+        "width": 1440,
+        "noHorizontalScroll": true
+      },
+      {
+        "width": 1920,
+        "noHorizontalScroll": true
+      }
+    ]
+  },
+  "screenshots": [
+    {
+      "percentage": 0,
+      "path": "d:\\Add APK\\qa\\screenshot_0pct.png"
+    },
+    {
+      "percentage": 12,
+      "path": "d:\\Add APK\\qa\\screenshot_12pct.png"
+    },
+    {
+      "percentage": 25,
+      "path": "d:\\Add APK\\qa\\screenshot_25pct.png"
+    },
+    {
+      "percentage": 40,
+      "path": "d:\\Add APK\\qa\\screenshot_40pct.png"
+    },
+    {
+      "percentage": 55,
+      "path": "d:\\Add APK\\qa\\screenshot_55pct.png"
+    },
+    {
+      "percentage": 70,
+      "path": "d:\\Add APK\\qa\\screenshot_70pct.png"
+    },
+    {
+      "percentage": 85,
+      "path": "d:\\Add APK\\qa\\screenshot_85pct.png"
+    },
+    {
+      "percentage": 100,
+      "path": "d:\\Add APK\\qa\\screenshot_100pct.png"
+    }
+  ],
+  "videoPath": "d:\\Add APK\\qa\\scroll-tour-desktop.webm",
+  "axe": {
+    "passes": true,
+    "totalViolations": 0,
+    "seriousOrCriticalCount": 0,
+    "violations": []
+  }
+}

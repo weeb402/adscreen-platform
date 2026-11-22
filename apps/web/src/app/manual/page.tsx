@@ -158,7 +158,7 @@ export default function ManualPage() {
             <ul className="manual-muted mt-4 space-y-2 text-sm leading-relaxed text-neutral-300">
               <li>• Download the latest signed Android Player APK from <Link href="/download" className="font-semibold text-red-400 underline-offset-2 hover:underline">/download</Link>.</li>
               <li>• On the Android device, allow installation from the browser/file manager when prompted, then install or update the app.</li>
-              <li>• Open AdScreen Player and grant required permissions (network/storage/USB master-key support where applicable).</li>
+              <li>• Open AdScreen Player and grant the required network permission when prompted.</li>
               <li>• The release supports <strong className="text-white print:text-black">Android 7.0+ (API 24)</strong> and can be updated over-the-air when update checks are available.</li>
               <li>• After updates, verify the app launches to the pairing/ready screen and remains online.</li>
             </ul>

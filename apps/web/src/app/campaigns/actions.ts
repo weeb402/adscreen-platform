@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { requireOrgScope } from "@/lib/auth/guards";
 
 export async function createCampaign(params: {
   name: string;
@@ -103,8 +105,29 @@ export async function toggleCampaignStatus(campaignId: string, currentStatus: st
  */
 export async function getResolvedManifestPreview(deviceId: string) {
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-  const { data, error } = await supabase.rpc("resolve_device_manifest", {
+  if (!user) return { error: "Authentication required." };
+
+  // resolve_device_manifest is intentionally service-role only. Resolve the
+  // device's org with the admin client, then verify the caller is scoped to
+  // that org before invoking the canonical resolver server-side.
+  const admin = createAdminClient();
+  const { data: device, error: deviceError } = await admin
+    .from("devices")
+    .select("id, org_id")
+    .eq("id", deviceId)
+    .maybeSingle();
+
+  if (deviceError) return { error: deviceError.message };
+  if (!device) return { error: "Device not found." };
+
+  const scope = await requireOrgScope(device.org_id);
+  if (!scope.ok) return { error: scope.error };
+
+  const { data, error } = await admin.rpc("resolve_device_manifest", {
     p_device_id: deviceId,
   });
 

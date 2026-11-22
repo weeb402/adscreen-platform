@@ -10,6 +10,7 @@ import {
   Play,
   Pause,
   RefreshCw,
+  Camera,
   Search,
   Filter,
   CheckCircle2,
@@ -310,6 +311,8 @@ export function AdminPortalDashboard({
   const handleDeviceAction = async (deviceId: string, actionType: string, deviceName: string) => {
     showToast(`Sending ${actionType} to "${deviceName}"...`);
 
+    const previousScreens = screens;
+
     // Optimistic UI updates
     setScreens((prev) =>
       prev.map((s) => {
@@ -326,12 +329,14 @@ export function AdminPortalDashboard({
     try {
       const res = await sendDeviceCommand(deviceId, actionType);
       if (res?.error) {
+        setScreens(previousScreens);
         showToast(`Error: ${res.error}`);
       } else {
         showToast(`Command "${actionType}" dispatched to "${deviceName}".`);
       }
-    } catch {
-      showToast(`Command dispatched.`);
+    } catch (err) {
+      setScreens(previousScreens);
+      showToast(`Error: ${err instanceof Error ? err.message : "Command failed."}`);
     }
   };
 
@@ -724,6 +729,7 @@ export function AdminPortalDashboard({
                       <th className="py-3.5 px-5">Standee Name</th>
                       <th className="py-3.5 px-5">Client</th>
                       <th className="py-3.5 px-5">Platform &amp; Resolution</th>
+                      <th className="py-3.5 px-5">Last Screen Preview</th>
                       <th className="py-3.5 px-5">State</th>
                       <th className="py-3.5 px-5">Kiosk Lock</th>
                       <th className="py-3.5 px-5">Last Heartbeat</th>
@@ -747,6 +753,26 @@ export function AdminPortalDashboard({
                             )}
                             <span>{d.platform} ({d.resolution})</span>
                           </span>
+                        </td>
+                        <td className="py-4 px-5">
+                          <div className="flex items-center gap-2">
+                            {d.snapshot_url ? (
+                              // Signed URL points at the private Supabase bucket.
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={d.snapshot_url}
+                                alt={`Last screen preview for ${d.name}`}
+                                className="h-12 w-20 rounded border border-neutral-700 bg-black object-cover"
+                              />
+                            ) : (
+                              <div className="h-12 w-20 rounded border border-dashed border-neutral-700 bg-black" />
+                            )}
+                            <span className="text-[10px] leading-tight text-neutral-500">
+                              {d.snapshot_captured_at
+                                ? new Date(d.snapshot_captured_at).toLocaleString()
+                                : "No preview yet"}
+                            </span>
+                          </div>
                         </td>
                         <td className="py-4 px-5">
                           <span
@@ -811,6 +837,15 @@ export function AdminPortalDashboard({
                             title="Force Sync Now"
                           >
                             <RefreshCw className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeviceAction(d.id, "capture_snapshot", d.name)}
+                            className="p-1.5 rounded bg-neutral-800 border border-neutral-700 text-emerald-400 hover:text-white transition cursor-pointer"
+                            title="Capture Screen Preview"
+                          >
+                            <Camera className="w-3.5 h-3.5" />
                           </button>
                         </td>
                       </tr>
@@ -965,7 +1000,7 @@ export function AdminPortalDashboard({
                     Password (Optional: Auto-generated if blank)
                   </label>
                   <input
-                    type="text"
+                    type="password"
                     value={clientPassword}
                     onChange={(e) => setClientPassword(e.target.value)}
                     placeholder="Auto-generate"

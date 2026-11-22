@@ -75,7 +75,11 @@ function sanitize(raw: RawImpression, orgId: string, deviceId: string): Impressi
     media_id: mediaId.slice(0, 200),
     media_title: typeof raw.media_title === "string" ? raw.media_title.slice(0, 300) : "Ad",
     media_type:
-      raw.media_type === "video" || raw.media_type === "image" || raw.media_type === "website"
+      raw.media_type === "video" ||
+      raw.media_type === "image" ||
+      raw.media_type === "website" ||
+      raw.media_type === "url" ||
+      raw.media_type === "instagram"
         ? raw.media_type
         : "image",
     started_at: startedAt,
@@ -98,6 +102,9 @@ function dedupeById(records: ImpressionRecord[]): ImpressionRecord[] {
     return true;
   });
 }
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * If the DDL migration has not been applied on an environment, keep the proof
@@ -197,6 +204,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         accepted_event_ids: [],
         duplicate_event_ids: [],
+        rejected_event_ids: [],
         received: 0,
       });
     }
@@ -224,24 +232,70 @@ export async function POST(request: NextRequest) {
         duplicate_event_ids: rawEvents
           .map((event) => (typeof event.event_id === "string" ? event.event_id : ""))
           .filter(Boolean),
+        rejected_event_ids: [],
+        received: 0,
+      });
+    }
+
+    // A device may only report impressions for media owned by its own org.
+    // Reject unknown/cross-tenant media IDs instead of trusting submitted
+    // metadata, and never acknowledge those events as accepted.
+    const candidateMediaIds = Array.from(
+      new Set(records.map((record) => record.media_id).filter((id) => UUID_PATTERN.test(id)))
+    );
+    const { data: ownedMedia, error: mediaLookupError } = candidateMediaIds.length
+      ? await supabase
+          .from("media_assets")
+          .select("id")
+          .eq("org_id", device.org_id)
+          .in("id", candidateMediaIds)
+      : { data: [], error: null };
+
+    if (mediaLookupError) {
+      console.error("Impression media ownership check failed:", mediaLookupError);
+      return NextResponse.json(
+        {
+          error: {
+            code: "MEDIA_OWNERSHIP_CHECK_FAILED",
+            message: "Could not verify submitted media ownership.",
+          },
+        },
+        { status: 500 }
+      );
+    }
+
+    const ownedMediaIds = new Set(
+      (ownedMedia || []).map((row: { id: string }) => row.id)
+    );
+    const allowedRecords = records.filter((record) => ownedMediaIds.has(record.media_id));
+    const rejectedEventIds = records
+      .filter((record) => !ownedMediaIds.has(record.media_id))
+      .map((record) => record.event_id);
+
+    if (allowedRecords.length === 0) {
+      return NextResponse.json({
+        accepted_event_ids: [],
+        duplicate_event_ids: [],
+        rejected_event_ids: rejectedEventIds,
         received: 0,
       });
     }
 
     const { data, error } = await supabase
       .from("playback_logs")
-      .upsert(records, {
+      .upsert(allowedRecords, {
         onConflict: "device_id,idempotency_key",
         ignoreDuplicates: true,
       })
       .select("event_id");
 
     if (error) {
-      const storage = await persistFallback(supabase, device.id, records);
+      const storage = await persistFallback(supabase, device.id, allowedRecords);
       return NextResponse.json({
-        accepted_event_ids: records.map((record) => record.event_id),
+        accepted_event_ids: allowedRecords.map((record) => record.event_id),
         duplicate_event_ids: [],
-        received: records.length,
+        rejected_event_ids: rejectedEventIds,
+        received: allowedRecords.length,
         storage,
       });
     }
@@ -249,15 +303,16 @@ export async function POST(request: NextRequest) {
     const inserted = new Set(
       (data || []).map((row: { event_id?: string }) => row.event_id).filter(Boolean)
     );
-    const acceptedEventIds = records
+    const acceptedEventIds = allowedRecords
       .map((record) => record.event_id)
       .filter((id) => inserted.size === 0 || inserted.has(id));
 
     return NextResponse.json({
       accepted_event_ids: acceptedEventIds,
-      duplicate_event_ids: records
+      duplicate_event_ids: allowedRecords
         .map((record) => record.event_id)
         .filter((id) => !acceptedEventIds.includes(id)),
+      rejected_event_ids: rejectedEventIds,
       received: acceptedEventIds.length,
       storage: "playback_logs",
     });

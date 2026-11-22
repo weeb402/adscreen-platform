@@ -2,17 +2,19 @@
 set -euo pipefail
 
 # Build and verify a signed AdScreen production APK.
-# Required:
-#   ADSCREEN_SERVER_URL     Public HTTPS URL of the deployed web app
-#   ADSCREEN_OVERRIDE_PIN   Numeric technician PIN (4-12 digits)
+# Required (all supplied as environment variables / CI secrets):
+#   ADSCREEN_SERVER_URL        Public HTTPS URL of the deployed web app
+#   ADSCREEN_KEYSTORE_FILE     Path to the release .jks (outside Git)
+#   ADSCREEN_KEYSTORE_PASSWORD Keystore password
+#   ADSCREEN_KEY_ALIAS         Signing key alias
+#   ADSCREEN_KEY_PASSWORD      Signing key password
 # Optional:
-#   JAVA_HOME               JDK 21 installation
-#   ANDROID_HOME            Android SDK root
+#   JAVA_HOME                  JDK 21 installation
+#   ANDROID_HOME               Android SDK root
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ANDROID_DIR="${REPO_ROOT}/apps/android"
-KEYSTORE_PROPERTIES="${ANDROID_DIR}/keystore/keystore.properties"
 APK_PATH="${ANDROID_DIR}/app/build/outputs/apk/release/app-release.apk"
 
 die() {
@@ -20,11 +22,11 @@ die() {
   exit 1
 }
 
-[[ -f "${KEYSTORE_PROPERTIES}" ]] || die \
-  "Missing ${KEYSTORE_PROPERTIES}. Create the permanent release keystore first."
-
 : "${ADSCREEN_SERVER_URL:?Set ADSCREEN_SERVER_URL to the live HTTPS web URL}"
-: "${ADSCREEN_OVERRIDE_PIN:?Set ADSCREEN_OVERRIDE_PIN to the chosen technician PIN}"
+: "${ADSCREEN_KEYSTORE_FILE:?Set ADSCREEN_KEYSTORE_FILE to the signing keystore path}"
+: "${ADSCREEN_KEYSTORE_PASSWORD:?Set ADSCREEN_KEYSTORE_PASSWORD from CI/CD secrets}"
+: "${ADSCREEN_KEY_ALIAS:?Set ADSCREEN_KEY_ALIAS from CI/CD secrets}"
+: "${ADSCREEN_KEY_PASSWORD:?Set ADSCREEN_KEY_PASSWORD from CI/CD secrets}"
 
 ADSCREEN_SERVER_URL="${ADSCREEN_SERVER_URL%/}"
 
@@ -32,8 +34,9 @@ ADSCREEN_SERVER_URL="${ADSCREEN_SERVER_URL%/}"
   "ADSCREEN_SERVER_URL must start with https://"
 [[ "${ADSCREEN_SERVER_URL}" =~ localhost|127\.0\.0\.1|0\.0\.0\.0|10\.0\.2\.2|\[::1\] ]] && die \
   "ADSCREEN_SERVER_URL must not point to a localhost/emulator host."
-[[ "${ADSCREEN_OVERRIDE_PIN}" =~ ^[0-9]{4,12}$ ]] || die \
-  "ADSCREEN_OVERRIDE_PIN must be 4-12 digits."
+
+[[ -f "${ADSCREEN_KEYSTORE_FILE}" ]] || die \
+  "Signing keystore not found at ${ADSCREEN_KEYSTORE_FILE}. Signing material must live outside Git."
 
 # Resolve a JDK 21 install without pinning a machine-specific path in Gradle.
 if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME}/bin/java" ]]; then
@@ -69,15 +72,17 @@ export ANDROID_HOME
 
 echo "Building signed AdScreen release..."
 echo "  Server URL: ${ADSCREEN_SERVER_URL}"
-echo "  PIN length: ${#ADSCREEN_OVERRIDE_PIN}"
+echo "  Keystore:   ${ADSCREEN_KEYSTORE_FILE}"
 echo "  JAVA_HOME:  ${JAVA_HOME}"
 
 cd "${ANDROID_DIR}"
 ADSCREEN_SERVER_URL="${ADSCREEN_SERVER_URL}" \
-ADSCREEN_OVERRIDE_PIN="${ADSCREEN_OVERRIDE_PIN}" \
+ADSCREEN_KEYSTORE_FILE="${ADSCREEN_KEYSTORE_FILE}" \
+ADSCREEN_KEYSTORE_PASSWORD="${ADSCREEN_KEYSTORE_PASSWORD}" \
+ADSCREEN_KEY_ALIAS="${ADSCREEN_KEY_ALIAS}" \
+ADSCREEN_KEY_PASSWORD="${ADSCREEN_KEY_PASSWORD}" \
 sh ./gradlew assembleRelease --no-daemon \
-  -Padscreen.serverUrl="${ADSCREEN_SERVER_URL}" \
-  -Padscreen.overridePin="${ADSCREEN_OVERRIDE_PIN}"
+  -Padscreen.serverUrl="${ADSCREEN_SERVER_URL}"
 
 [[ -f "${APK_PATH}" ]] || die "Expected signed APK was not produced at ${APK_PATH}"
 

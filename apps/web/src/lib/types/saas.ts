@@ -41,6 +41,8 @@ export interface StandeeDevice {
   app_version?: string;
   ip_address?: string;
   current_ad_title?: string;
+  snapshot_url?: string | null;
+  snapshot_captured_at?: string | null;
   created_at: string;
   client_name?: string;
 }

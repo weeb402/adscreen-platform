@@ -41,7 +41,7 @@ This runbook defines operational procedures to recover an Android screen player 
 If connected via USB on a dev/test build:
 ```bash
 # Clear device owner
-adb shell dpm remove-active-admin com.adscreen.player/.kiosk.KioskDeviceAdminReceiver
+adb shell dpm remove-active-admin com.adscreen.player/com.adscreen.player.receivers.KioskDeviceAdminReceiver
 
 # Or uninstall app
 adb uninstall com.adscreen.player

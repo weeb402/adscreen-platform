@@ -1,13 +1,13 @@
 # Environment & Secrets (NEVER COMMIT)
-.env
-.env.*
-.env.*.local
+.env*
 !.env.example
+!**/.env.example
 *.local
 local.properties
 google-services.json
 *.jks
 *.keystore
+*.pfx
 keystore.properties
 **/keystore.properties
 **/keystore/
@@ -67,7 +67,4 @@ yarn-error.log*
 pnpm-debug.log*
 *.log
 
-# Android release signing (committed intentionally so CI can sign APKs that install over the previous build)
-!apps/android/keystore/
-!apps/android/keystore/adscreen-release.jks
-!apps/android/keystore/keystore.properties
+# Release signing material is supplied exclusively through CI/CD secrets.

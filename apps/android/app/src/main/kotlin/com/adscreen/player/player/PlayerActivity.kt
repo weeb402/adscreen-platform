@@ -4,15 +4,16 @@ import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -20,7 +21,6 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
 import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -28,10 +28,10 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +41,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -68,7 +69,6 @@ import com.adscreen.player.core.analytics.TelemetryCredentials
 import com.adscreen.player.core.crypto.EmergencyRecoveryVerifier
 import com.adscreen.player.core.crypto.KeyStoreManager
 import com.adscreen.player.core.crypto.PinVerifier
-import com.adscreen.player.core.security.UsbMasterKeyReceiver
 import com.adscreen.player.core.update.ApkInstaller
 import com.adscreen.player.core.update.AppUpdateManager
 import com.adscreen.player.core.update.AvailableUpdate
@@ -94,6 +94,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import com.adscreen.player.core.network.WifiAutoConnector
+import com.adscreen.player.core.snapshot.ScreenSnapshotter
 import com.adscreen.player.receivers.BootReceiver
 import com.adscreen.player.kiosk.KioskManager
 import com.adscreen.player.ui.pairing.PairingScreen
@@ -116,13 +117,50 @@ private const val FORCE_SYNC_DEBOUNCE_MS = 2_000L
 /** v1.3.4: while idle, bypass cached ETags every 10s until media is playable. */
 private const val IDLE_CONTENT_RETRY_MS = 10_000L
 private const val DOWNLOAD_RETRY_DELAY_MS = 5_000L
-private const val USB_WATCHDOG_INTERVAL_MS = 5_000L
-private const val USB_RECENT_INTERACTION_MS = 15_000L
 private const val ANDROID_MEDIA_CACHE_LIMIT_BYTES = 500L * 1024L * 1024L
 private const val TAG = "PlayerActivity"
 
-/** Exact backup master PIN accepted by the hidden 5-tap admin gesture. */
-private const val MASTER_TECHNICIAN_PIN = "842916"
+// TODO(RE-ENABLE-OTA): Uncomment after multi-version APK testing is complete.
+// OTA classes, helpers and imports are intentionally retained; only active
+// execution/scheduling call sites are commented out with OTA_DISABLED_FOR_VERSION_TESTING.
+private val SILENT_SYNC_BACKOFF_MS = longArrayOf(10_000L, 20_000L, 30_000L)
+private const val SNAPSHOT_INTERVAL_MS = 15L * 60L * 1000L
+
+private fun calculateInSampleSize(
+    options: BitmapFactory.Options,
+    requestedWidth: Int,
+    requestedHeight: Int
+): Int {
+    val height = options.outHeight
+    val width = options.outWidth
+    var inSampleSize = 1
+    if (height > requestedHeight || width > requestedWidth) {
+        val halfHeight = height / 2
+        val halfWidth = width / 2
+        while (
+            halfHeight / inSampleSize >= requestedHeight &&
+            halfWidth / inSampleSize >= requestedWidth
+        ) {
+            inSampleSize *= 2
+        }
+    }
+    return inSampleSize.coerceAtLeast(1)
+}
+
+private fun decodeSampledBitmap(path: String, requestedWidth: Int, requestedHeight: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    return BitmapFactory.decodeFile(
+        path,
+        BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(bounds, requestedWidth, requestedHeight)
+            // RGB_565 halves bitmap memory versus ARGB_8888 on low-RAM boards.
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+    )
+}
 
 /**
  * Live media-transfer snapshot rendered by the high-contrast status card.
@@ -141,6 +179,7 @@ data class MediaTransferStatus(
     val warningMessage: String? = null
 )
 
+@OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
 
     private lateinit var keyStoreManager: KeyStoreManager
@@ -169,7 +208,7 @@ class PlayerActivity : ComponentActivity() {
     /** Visible on the idle "Ready — Waiting for Content" screen. */
     private val manifestStatus = mutableStateOf<String?>(null)
 
-    // v1.3.4+ media transfer status + technician master unlock
+    // v1.3.4+ media transfer status + verified emergency-recovery panel
     private val transferStatus = mutableStateOf<MediaTransferStatus?>(null)
     private val playlistWarningState = mutableStateOf<String?>(null)
     private val technicianPanelVisible = mutableStateOf(false)
@@ -177,9 +216,6 @@ class PlayerActivity : ComponentActivity() {
     private val technicianBusy = mutableStateOf(false)
     @Volatile
     private var technicianOverride = false
-    private var lastUserInteractionAtMs = 0L
-    private var usbWatchdogJob: Job? = null
-    private var usbReceiver: BroadcastReceiver? = null
     private var downloadRetryJob: Job? = null
 
     // Sync alignment state (v1.2.2)
@@ -212,6 +248,14 @@ class PlayerActivity : ComponentActivity() {
     private val manifestSyncMutex = Mutex()
     private val lastForcedSyncAtMs = java.util.concurrent.atomic.AtomicLong(0L)
 
+    // Android 7-10 showroom reliability state.
+    private lateinit var sharedExoPlayer: ExoPlayer
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var silentRetryJob: Job? = null
+    private var snapshotJob: Job? = null
+    @Volatile
+    private var silentSyncFailureCount = 0
+
     // Hidden admin exit gesture: 5 rapid taps in the top-left corner within 3 seconds
     private val topLeftTapTimes = mutableListOf<Long>()
 
@@ -235,6 +279,15 @@ class PlayerActivity : ComponentActivity() {
         kioskManager = KioskManager(applicationContext)
         appUpdateManager = AppUpdateManager(cacheDir, okHttpClient)
         wifiAutoConnector = WifiAutoConnector(applicationContext)
+
+        // One player is reused for the whole playlist. Rebuilding ExoPlayer per
+        // ad is the primary OOM source on 1-2 GB Android 7-9 signage boards.
+        val renderersFactory = DefaultRenderersFactory(applicationContext)
+            .setEnableDecoderFallback(true)
+        sharedExoPlayer = ExoPlayer.Builder(applicationContext, renderersFactory).build()
+        acquirePlaybackWifiLock()
+
+        Log.i(TAG, "OTA auto-update is commented out for manual version testing")
 
         // Commercial panels frequently boot with the Wi-Fi radio switched off
         // and no one on site to open Settings. Reclaim it immediately and keep
@@ -262,13 +315,6 @@ class PlayerActivity : ComponentActivity() {
         kioskManager.recordAppStart()
         tickerState.value = loadCachedTicker()
         isEnrolledState.value = keyStoreManager.isEnrolled()
-
-        // USB master-key kill-switch: receiver covers volume mounts even while
-        // the screen is locked in kiosk mode; the watchdog + onResume scanning
-        // are the lightweight backup while the panel is unlocked or touched.
-        registerUsbReceiver()
-        startUsbWatchdog()
-        handleUsbUnlockIntent(intent)
 
         if (isEnrolledState.value) {
             startPlaybackPipeline()
@@ -342,6 +388,7 @@ class PlayerActivity : ComponentActivity() {
                                             item = currentItem,
                                             cacheManager = cacheManager,
                                             telemetryTracker = telemetryTracker,
+                                            sharedExoPlayer = sharedExoPlayer,
                                             isPaused = isPaused,
                                             startOffsetMs = startOffsetMs,
                                             onItemFinished = {
@@ -435,7 +482,10 @@ class PlayerActivity : ComponentActivity() {
                                     isDownloading = downloadingUpdate,
                                     progress = downloadProgress,
                                     errorMessage = updateErrorMessage,
+                                    /* OTA_DISABLED_FOR_VERSION_TESTING
                                     onUpdateNow = { downloadAndInstallUpdate(release) },
+                                    */
+                                    onUpdateNow = {},
                                     onLater = {
                                         dismissedUpdateVersionCode = release.versionCode
                                         availableUpdate.value = null
@@ -466,6 +516,30 @@ class PlayerActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    /**
+     * Keeps Wi-Fi awake while this Activity is active. Android 7-10 otherwise
+     * drops the radio during long idle periods and the showroom screen stays
+     * offline until someone walks over and wakes the device.
+     */
+    private fun acquirePlaybackWifiLock() {
+        try {
+            val manager = getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = manager.createWifiLock(lockMode, "$TAG:playback").apply {
+                setReferenceCounted(false)
+                if (!isHeld) acquire()
+            }
+            Log.i(TAG, "Persistent Wi-Fi lock acquired (mode=$lockMode)")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not acquire Wi-Fi lock", e)
         }
     }
 
@@ -504,7 +578,9 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun startPlaybackPipeline() {
-        // 1. Load cached manifest immediately for offline instant start
+        // 1. OFFLINE-FIRST COLD BOOT: publish the cached playlist before any
+        // network call or heartbeat is awaited so morning power-ons play ads
+        // immediately while the shop router is still booting.
         val cached = localDb.getCachedManifest()
         if (cached != null) {
             try {
@@ -513,26 +589,37 @@ class PlayerActivity : ComponentActivity() {
                 activePlaylist.addAll(playableItems(manifest))
                 isPausedState.value = manifest.paused
                 updateTickerFromManifest(manifest)
+                // Protect only the cached playlist assets, evict everything else.
+                cacheManager.evictLru(activeCacheNames(manifest), ANDROID_MEDIA_CACHE_LIMIT_BYTES)
+                Log.i(TAG, "Offline-first cold boot: ${activePlaylist.size} cached item(s) ready before network sync")
             } catch (e: Exception) {
                 // Ignore parse error on stale cache
+                Log.w(TAG, "Cached playlist could not be decoded", e)
             }
         } else {
             tickerState.value = loadCachedTicker()
         }
 
-        // 2. Fetch fresh manifest & sync
+        // 2. Fetch fresh manifest & sync in the background (never blocks playback).
         syncManifest()
         startIdleContentRetryLoop()
+        startSilentReconnectLoop()
 
         // 3. Start background telemetry & heartbeat loop
         startHeartbeatLoop()
 
-        // 4. Check for a published APK update and keep checking periodically.
+        // 4. OTA is intentionally paused for multi-version APK testing.
+        // TODO(RE-ENABLE-OTA): Uncomment after multi-version APK testing is complete
+        /* OTA_DISABLED_FOR_VERSION_TESTING
         startUpdateCheckLoop()
-        registerNetworkUpdateTrigger()
         scheduleHourlyUpdateWorker()
+        */
+        registerNetworkUpdateTrigger()
 
-        // 5. Mark clean run after 10 seconds of stability
+        // 5. Periodic low-resolution screen preview upload (does not block ads).
+        startSnapshotLoop()
+
+        // 6. Mark clean run after 10 seconds of stability
         lifecycleScope.launch {
             delay(10000)
             kioskManager.recordCleanRun()
@@ -623,7 +710,9 @@ class PlayerActivity : ComponentActivity() {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
+                    /* OTA_DISABLED_FOR_VERSION_TESTING
                     triggerImmediateUpdateCheck()
+                    */
                 }
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                     if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -636,7 +725,9 @@ class PlayerActivity : ComponentActivity() {
                         lifecycleScope.launch(Dispatchers.IO) {
                             telemetryTracker.flush()
                         }
+                        /* OTA_DISABLED_FOR_VERSION_TESTING
                         triggerImmediateUpdateCheck()
+                        */
                     }
                 }
             }
@@ -695,10 +786,76 @@ class PlayerActivity : ComponentActivity() {
                     performManifestSync(force = true)
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
-                        manifestStatus.value = "Offline — retrying content every 10 seconds"
+                        manifestStatus.value = "Reconnecting silently — cached ads will play when ready"
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Silent 10s -> 20s -> 30s reconnect cadence. Failures never produce a
+     * Toast/dialog; the cached playlist simply keeps playing.
+     */
+    private fun startSilentReconnectLoop() {
+        if (silentRetryJob?.isActive == true) return
+        silentRetryJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val backoffIndex = silentSyncFailureCount.coerceAtMost(SILENT_SYNC_BACKOFF_MS.lastIndex)
+                delay(SILENT_SYNC_BACKOFF_MS[backoffIndex])
+                if (!isEnrolledState.value) continue
+
+                val offline = !wifiAutoConnector.hasValidatedInternet()
+                if (!offline && silentSyncFailureCount == 0) continue
+
+                try {
+                    performManifestSync(force = true)
+                    silentSyncFailureCount = 0
+                } catch (_: Exception) {
+                    silentSyncFailureCount =
+                        (silentSyncFailureCount + 1).coerceAtMost(SILENT_SYNC_BACKOFF_MS.lastIndex)
+                    Log.i(TAG, "Silent sync retry failed; next attempt in ${SILENT_SYNC_BACKOFF_MS[silentSyncFailureCount]}ms")
+                }
+            }
+        }
+    }
+
+    private fun startSnapshotLoop() {
+        if (snapshotJob?.isActive == true) return
+        snapshotJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(SNAPSHOT_INTERVAL_MS)
+                captureAndUploadSnapshot("scheduled")
+            }
+        }
+    }
+
+    private suspend fun captureAndUploadSnapshot(reason: String) {
+        val serverUrl = keyStoreManager.getServerUrl()
+        val deviceId = keyStoreManager.getDeviceId()
+        val secret = keyStoreManager.getDeviceSecret()
+        if (!isEnrolledState.value || serverUrl.isNullOrBlank() ||
+            deviceId.isNullOrBlank() || secret.isNullOrBlank()
+        ) {
+            return
+        }
+
+        val jpeg = ScreenSnapshotter.capture(window.decorView)
+        if (jpeg == null) {
+            Log.i(TAG, "Screen snapshot skipped ($reason): playback surface not ready")
+            return
+        }
+
+        val result = apiClient.uploadSnapshot(serverUrl, deviceId, secret, jpeg)
+        if (result.exceptionOrNull() is DeviceUnpairedException) {
+            handleUnpaired()
+            return
+        }
+        result.onFailure { error ->
+            Log.i(TAG, "Screen snapshot upload failed ($reason): ${error.message ?: "unknown error"}")
+        }
+        result.onSuccess {
+            Log.i(TAG, "Screen snapshot uploaded ($reason): ${jpeg.size} bytes")
         }
     }
 
@@ -706,94 +863,19 @@ class PlayerActivity : ComponentActivity() {
         super.onResume()
         if (::wifiAutoConnector.isInitialized) {
             wifiAutoConnector.reclaimWifi("app-resume")
-        }
-        if (::kioskManager.isInitialized) {
-            checkUsbMasterKey("app-resume")
+            acquirePlaybackWifiLock()
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleUsbUnlockIntent(intent)
-    }
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            lastUserInteractionAtMs = SystemClock.elapsedRealtime()
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-
-    private fun handleUsbUnlockIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(UsbMasterKeyReceiver.EXTRA_MASTER_KEY_UNLOCK, false) == true) {
-            unlockTechnicianPanel("USB master key verified — kiosk unlocked.")
-        }
-    }
-
-    private fun registerUsbReceiver() {
-        if (usbReceiver != null) return
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action != Intent.ACTION_MEDIA_MOUNTED) return
-                checkUsbMasterKey("media-mounted")
-            }
-        }
-        val filter = IntentFilter(Intent.ACTION_MEDIA_MOUNTED).apply {
-            addDataScheme("file")
-        }
-        try {
-            ContextCompat.registerReceiver(
-                this,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_EXPORTED
-            )
-            usbReceiver = receiver
-        } catch (e: Exception) {
-            Log.w(TAG, "Unable to register USB media receiver", e)
-        }
-    }
-
-    private fun startUsbWatchdog() {
-        if (usbWatchdogJob?.isActive == true) return
-        usbWatchdogJob = lifecycleScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                delay(USB_WATCHDOG_INTERVAL_MS)
-                if (technicianPanelVisible.value) continue
-
-                // Full scans are intentionally limited to unlocked/touched
-                // states; while kiosk-locked the manifest MEDIA_MOUNTED
-                // receiver above performs the immediate check.
-                val unlocked = !isKioskActiveState.value
-                val recentlyTouched =
-                    SystemClock.elapsedRealtime() - lastUserInteractionAtMs <= USB_RECENT_INTERACTION_MS
-                if (!unlocked && !recentlyTouched) continue
-
-                if (UsbMasterKeyReceiver.hasMasterKey(applicationContext)) {
-                    withContext(Dispatchers.Main) {
-                        unlockTechnicianPanel("USB master key verified — kiosk unlocked.")
-                    }
-                }
-            }
-        }
-    }
-
-    private fun checkUsbMasterKey(reason: String) {
-        lifecycleScope.launch(Dispatchers.IO) {
-            if (UsbMasterKeyReceiver.hasMasterKey(applicationContext)) {
-                Log.w(TAG, "USB master key detected ($reason)")
-                withContext(Dispatchers.Main) {
-                    unlockTechnicianPanel("USB master key verified — kiosk unlocked.")
-                }
-            }
-        }
     }
 
     /**
      * Immediately releases LockTask + kiosk flags and opens the full-screen
-     * Technician Control Panel. Called by the USB receiver, onResume, the 5s
-     * watchdog, and the hidden 5-tap + master PIN backup gesture.
+     * Technician Control Panel. Only reachable after a successful per-device
+     * PBKDF2 Emergency Recovery code verification.
      */
     private fun unlockTechnicianPanel(message: String) {
         runOnUiThread {
@@ -806,7 +888,7 @@ class PlayerActivity : ComponentActivity() {
                     kioskManager.exitKiosk(this@PlayerActivity)
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "exitKiosk during master unlock failed", e)
+                Log.w(TAG, "exitKiosk during recovery unlock failed", e)
             }
             try {
                 stopLockTask()
@@ -1221,6 +1303,7 @@ class PlayerActivity : ComponentActivity() {
             // Sync Manifest
             when (val res = apiClient.fetchManifest(serverUrl, deviceId, secret, lastEtag)) {
                 is DeviceApiClient.ManifestResult.Success -> {
+                    silentSyncFailureCount = 0
                     val manifest = res.manifest
                     val etag = res.etag
                     localDb.saveCachedManifest(etag, json.encodeToString(manifest))
@@ -1425,10 +1508,13 @@ class PlayerActivity : ComponentActivity() {
                         handleUnpaired()
                         return@withLock
                     }
-                    // Offline fallback: continue playing from local cache.
+                    // Offline fallback: continue playing from local cache and
+                    // retry silently with 10s/20s/30s backoff.
+                    silentSyncFailureCount =
+                        (silentSyncFailureCount + 1).coerceAtMost(SILENT_SYNC_BACKOFF_MS.lastIndex)
                     if (activePlaylist.isEmpty()) {
                         withContext(Dispatchers.Main) {
-                            manifestStatus.value = "Offline — retrying content every 10 seconds"
+                            manifestStatus.value = "Reconnecting silently — cached ads will play when ready"
                         }
                     }
                 }
@@ -1566,6 +1652,23 @@ class PlayerActivity : ComponentActivity() {
                         // capability limitation honestly.
                         msg = "Reboot requires device owner privileges"
                     }
+                    "capture_snapshot" -> {
+                        val jpeg = ScreenSnapshotter.capture(window.decorView)
+                        if (jpeg == null) {
+                            succeeded = false
+                            msg = "Screen preview unavailable"
+                        } else {
+                            val result = apiClient.uploadSnapshot(serverUrl, deviceId, secret, jpeg)
+                            if (result.exceptionOrNull() is DeviceUnpairedException) {
+                                throw DeviceUnpairedException("Snapshot upload rejected this device credential")
+                            }
+                            result.onFailure { error ->
+                                succeeded = false
+                                msg = "Snapshot upload failed: ${error.message ?: "unknown error"}"
+                            }
+                            result.onSuccess { msg = "Snapshot uploaded" }
+                        }
+                    }
                     else -> {
                         succeeded = false
                         msg = "Unknown command type: ${cmd.type}"
@@ -1641,16 +1744,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun handlePinSubmit(pin: String) {
-        // Hidden master technician PIN (5 rapid taps top-left + 842916).
-        // Checked before the server-policy PIN so a lockout cannot trap the
-        // on-site technician.
-        if (pin.trim() == MASTER_TECHNICIAN_PIN) {
-            showPinDialog.value = false
-            pinError.value = null
-            unlockTechnicianPanel("Master PIN accepted — kiosk unlocked.")
-            return
-        }
-
+        // Only the per-device Exit PIN synced from the server is accepted here.
         if (pinVerifier.verifyPin(pin)) {
             showPinDialog.value = false
             pinError.value = null
@@ -1669,10 +1763,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         if (recoveryVerifier.verifyAndAdvance(recoveryKey, code)) {
-            showPinDialog.value = false
-            pinError.value = null
-            kioskManager.exitKiosk(this)
-            isKioskActiveState.value = kioskManager.isKioskActive()
+            unlockTechnicianPanel("Emergency recovery code accepted — kiosk unlocked.")
             localDb.enqueueEvent("emergency_recovery_used")
         } else {
             pinError.value = "Invalid Emergency Code"
@@ -1703,15 +1794,16 @@ class PlayerActivity : ComponentActivity() {
             if (::telemetryTracker.isInitialized) {
                 telemetryTracker.stop()
             }
-            usbWatchdogJob?.cancel()
             downloadRetryJob?.cancel()
-            usbReceiver?.let { receiver ->
-                try {
-                    unregisterReceiver(receiver)
-                } catch (_: Exception) {
-                }
+            silentRetryJob?.cancel()
+            snapshotJob?.cancel()
+            wifiLock?.let { lock ->
+                if (lock.isHeld) lock.release()
             }
-            usbReceiver = null
+            wifiLock = null
+            if (::sharedExoPlayer.isInitialized) {
+                sharedExoPlayer.release()
+            }
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             networkCallback?.let { cm.unregisterNetworkCallback(it) }
         } catch (_: Exception) {
@@ -1728,6 +1820,7 @@ fun PlayerItemView(
     item: ManifestItem,
     cacheManager: AssetCacheManager,
     telemetryTracker: PlaybackTelemetryTracker,
+    sharedExoPlayer: ExoPlayer,
     isPaused: Boolean,
     startOffsetMs: Long = 0L,
     onItemFinished: () -> Unit
@@ -1771,22 +1864,24 @@ fun PlayerItemView(
             } else {
                 val videoUri = android.net.Uri.fromFile(cachedFile)
 
-                // Software/naive decoder fallback keeps unusual signage codecs
-                // (e.g. MJPEG or HEVC on cheap boards) rendering instead of
-                // failing to a black picture.
-                val renderersFactory = remember {
-                    DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+                // ONE ExoPlayer is shared by the whole playlist. Swapping its
+                // MediaItem avoids allocating a new decoder on every ad, which
+                // is the main OOM trigger on 1-2 GB Android 7-9 boards.
+                val exoPlayer = sharedExoPlayer
+
+                LaunchedEffect(item.id, cachedFile.absolutePath) {
+                    exoPlayer.stop()
+                    // Loop the clip inside its duration_ms slot so short videos
+                    // fill the full ad time even when the network is down.
+                    exoPlayer.repeatMode = Player.REPEAT_MODE_ONE
+                    exoPlayer.setMediaItem(MediaItem.fromUri(videoUri))
+                    exoPlayer.prepare()
                 }
 
-                val exoPlayer = remember(item.id, cachedFile.absolutePath) {
-                    ExoPlayer.Builder(context, renderersFactory).build().apply {
-                        // Assign a slot length via duration_ms and loop the
-                        // local media within that slot so short clips fill the
-                        // full ad time even when the network is down.
-                        repeatMode = Player.REPEAT_MODE_ONE
-                        playWhenReady = !isPaused
-                        setMediaItem(MediaItem.fromUri(videoUri))
-                        prepare()
+                DisposableEffect(item.id) {
+                    onDispose {
+                        // Stop frees the decoder but keeps the instance reusable.
+                        exoPlayer.stop()
                     }
                 }
 
@@ -1823,12 +1918,6 @@ fun PlayerItemView(
                     if (!isPaused) {
                         delay(remainingSlotMs)
                         finishImpression()
-                    }
-                }
-
-                DisposableEffect(exoPlayer) {
-                    onDispose {
-                        exoPlayer.release()
                     }
                 }
 
@@ -1893,12 +1982,40 @@ fun PlayerItemView(
                     }
                 }
 
-                AsyncImage(
-                    model = cachedFile,
-                    contentDescription = item.title,
-                    contentScale = if (item.fitMode == "cover") ContentScale.Crop else ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
+                val configuration = LocalConfiguration.current
+                val density = LocalDensity.current
+                val targetWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
+                    .toInt().coerceAtLeast(1)
+                val targetHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
+                    .toInt().coerceAtLeast(1)
+
+                // Decode once at the display's real bounds (inSampleSize) so a
+                // 12 MP photo never becomes a 48 MB ARGB bitmap on Android 7-9.
+                val sampledBitmap = remember(cachedFile.absolutePath, targetWidthPx, targetHeightPx) {
+                    decodeSampledBitmap(cachedFile.absolutePath, targetWidthPx, targetHeightPx)
+                }
+                DisposableEffect(sampledBitmap) {
+                    onDispose { sampledBitmap?.recycle() }
+                }
+
+                if (sampledBitmap != null) {
+                    Image(
+                        bitmap = sampledBitmap.asImageBitmap(),
+                        contentDescription = item.title,
+                        contentScale = if (item.fitMode == "cover") {
+                            ContentScale.Crop
+                        } else {
+                            ContentScale.Fit
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black)
+                    )
+                }
             }
         }
 

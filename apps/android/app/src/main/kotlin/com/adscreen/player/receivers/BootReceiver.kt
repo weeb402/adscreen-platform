@@ -28,6 +28,12 @@ class BootReceiver : BroadcastReceiver() {
         }
         scheduleWifiWatchdog(context)
 
+        // OFFLINE-FIRST COLD BOOT: PlayerActivity publishes its cached playlist
+        // to the active ad slot before it starts any network/heartbeat work, so
+        // BOOT_COMPLETED startup plays ads while the shop Wi-Fi router is still
+        // booting. No OTA scheduling happens here; all OTA calls are commented
+        // out in PlayerActivity/UpdateWorker for version testing.
+        //
         // LOCKED_BOOT_COMPLETED fires before the credential-encrypted storage is
         // unlocked. The activity may not be launchable yet; BOOT_COMPLETED (or
         // the HOME intent filter) will start it once the device is unlocked.

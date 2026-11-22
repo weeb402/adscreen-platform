@@ -35,11 +35,14 @@ type DeviceState =
 interface PlayerItem {
   id: string;
   title: string;
-  type: "image" | "video" | "website";
+  type: "image" | "video" | "website" | "url" | "instagram";
   url: string;
+  instagram_url?: string;
   poster?: string;
   durationSeconds: number;
 }
+
+const WEB_PLAYER_ITEM_TYPES = new Set(["website", "url", "instagram"]);
 
 export default function StandeePlayerPage() {
   const [deviceState, setDeviceState] = useState<DeviceState>("INITIALIZING");
@@ -877,6 +880,15 @@ export default function StandeePlayerPage() {
               muted
               onEnded={handleVideoEnded}
               className="w-full h-full object-contain"
+            />
+          ) : WEB_PLAYER_ITEM_TYPES.has(currentItem.type) ? (
+            <iframe
+              key={currentItem.id}
+              src={currentItem.url}
+              title={currentItem.title || "Web Ad Creative"}
+              className="w-full h-full border-0"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+              allow="autoplay; fullscreen"
             />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element

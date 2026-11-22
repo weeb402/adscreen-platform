@@ -56,19 +56,8 @@ export async function POST(req: NextRequest) {
       console.warn("Heartbeat commands query notice:", cmdError.message);
     }
 
-    if (commands && commands.length > 0) {
-      const commandIds = commands.map((c) => c.id);
-      await supabase
-        .from("device_commands")
-        .update({
-          status: "delivered",
-          delivered_at: nowIso,
-        })
-        .in("id", commandIds)
-        .eq("device_id", device.id)
-        .eq("org_id", device.org_id);
-    }
-
+    // Commands stay pending here. The device's ack endpoint is the only place
+    // allowed to advance status; polling/heartbeats are not delivery proof.
     return NextResponse.json({
       success: true,
       serverTime: nowIso,

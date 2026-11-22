@@ -38,7 +38,12 @@ export async function generatePairingCodeAction(deviceName?: string) {
     actorEmail: user.email || "client",
     action: "pairing_code_generated",
     entityType: "device",
-    metadata: { code: res.code },
+    // Never persist the raw pairing code; only non-secret audit context.
+    metadata: {
+      deviceId: res.deviceId,
+      deviceName: deviceName?.trim() || null,
+      expiresAt: res.expiresAt,
+    },
   });
 
   return res;

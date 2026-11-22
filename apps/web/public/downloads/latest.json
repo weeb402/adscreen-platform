@@ -22,7 +22,7 @@
                 "500 MB hard on-device media cache ceiling: stale files are pruned before new downloads, LRU eviction protects active playlist media, and a non-blocking warning badge appears when a single playlist exceeds 500 MB.",
                 "Web client portal enforces 30 MB per upload and 1 GB cloud storage quota with active-media storage metering (Storage Used: X MB / 1,024 MB) and immediate storage reclamation on delete.",
                 "In-app User Manual & Video Guide: /manual with six printable setup sections, 45-second six-step tutorial video, always-available animated fallback, and quick access from /client and /download.",
-                "Retains v1.3.4 reliability: resumable HTTP Range downloads, transfer status card, instant assignment activation, USB master kill-switch, and technician control panel."
+                "Retains v1.3.4 reliability: resumable HTTP Range downloads, transfer status card, instant assignment activation, and audited kiosk exit via the per-device Exit PIN or PBKDF2 Emergency Recovery flow."
             ],
             "improvementsOverPrevious": [
                 "Extends supported devices down to Android 7.0/7.1 and prevents startup crashes from encrypted-preference initialization failures.",
@@ -46,20 +46,20 @@
             "releaseDate": "2026-11-18",
             "badge": "Stable",
             "buildType": "Signed Release (R8 Hardened)",
-            "bestFor": "Every unattended standee that needs reliable large-media transfers, instant assignment playback, on-screen sync progress, and an on-site USB technician kill-switch.",
+            "bestFor": "Every unattended standee that needs reliable large-media transfers, instant assignment playback, on-screen sync progress, and a verified on-site kiosk exit.",
             "highlights": [
                 "Resumable HTTP Range media downloads with 15-second connect / 60-second read timeouts, 64 KB streaming, `.tmp` → final atomic rename, byte-size and SHA-256 verification, so partial files never play.",
                 "High-contrast Transfer Status Card on idle and sync screens: file x of y, percent, MB downloaded / total, filename, retry/error text, and automatic retry every 5 seconds.",
                 "Assignment now activates every screen immediately: tenant-safe playlist writes, kiosk_active/kiosk_desired, paused=false, play + sync_now commands, and state: playing responses.",
                 "Manifest URLs prefer non-expiring public URLs and fall back to 7-day presigned links; optional S3-compatible storage (Cloudflare R2 / Backblaze B2) with automatic Supabase fallback.",
-                "USB master kill-switch: an adscreen_master.key file on any mounted pen drive releases LockTask and opens the full-screen Technician Control Panel; backup is 5 rapid taps + PIN 842916.",
-                "Technician panel can stop to Android Home, force re-sync and clear media cache, remove Device Owner lock, or uninstall the player. USB media stays readable at all times.",
+                "Audited kiosk exit: 5 rapid corner taps open the PIN dialog; only the per-device Exit PIN synced from the server or a valid PBKDF2 Emergency Recovery code releases kiosk mode.",
+                "After a verified recovery code, the Technician Control Panel can stop to Android Home, force re-sync and clear media cache, remove Device Owner lock, or uninstall the player.",
                 "Idle and technician screens always show v1.3.4 (Build 10) and the short device ID."
             ],
             "improvementsOverPrevious": [
                 "Fixes larger MP4 transfers that truncated or stalled at short read timeouts, leaving the screen on Ready.",
                 "Fixes screens showing playing ads in /client while the device had not received the assigned items.",
-                "Gives on-site staff a documented USB key and PIN escape hatch without restricting USB storage."
+                "Gives on-site staff a documented, per-device PIN and PBKDF2 recovery escape hatch with an auditable event trail."
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.3.4.apk",
             "sizeBytes": 3875776,

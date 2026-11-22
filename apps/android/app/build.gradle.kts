@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -11,45 +9,16 @@ android {
     namespace = "com.adscreen.player"
     compileSdk = 35
 
-    // Release signing material lives outside Git in apps/android/keystore/.
-    // CI can supply the same values via ADSCREEN_KEYSTORE_* environment
-    // variables or -Padscreen.keystore* Gradle properties.
-    val releaseKeystoreProperties = Properties().apply {
-        val propertiesFile = rootProject.file("keystore/keystore.properties")
-        if (propertiesFile.exists()) {
-            propertiesFile.inputStream().use { load(it) }
-        }
-    }
-    fun signingValue(
-        propertyName: String,
-        envName: String,
-        gradleName: String
-    ): String? {
-        return releaseKeystoreProperties.getProperty(propertyName)?.takeIf { it.isNotBlank() }
-            ?: System.getenv(envName)?.takeIf { it.isNotBlank() }
-            ?: (project.findProperty(gradleName) as String?)?.takeIf { it.isNotBlank() }
-    }
+    // Release signing material is never committed. CI/CD injects these values
+    // as secrets through environment variables only; there is no on-disk
+    // keystore.properties fallback.
+    fun signingValue(envName: String): String? =
+        System.getenv(envName)?.takeIf { it.isNotBlank() }
 
-    val releaseStoreFile = signingValue(
-        "storeFile",
-        "ADSCREEN_KEYSTORE_FILE",
-        "adscreen.keystoreFile"
-    )
-    val releaseStorePassword = signingValue(
-        "storePassword",
-        "ADSCREEN_KEYSTORE_PASSWORD",
-        "adscreen.keystorePassword"
-    )
-    val releaseKeyAlias = signingValue(
-        "keyAlias",
-        "ADSCREEN_KEY_ALIAS",
-        "adscreen.keyAlias"
-    )
-    val releaseKeyPassword = signingValue(
-        "keyPassword",
-        "ADSCREEN_KEY_PASSWORD",
-        "adscreen.keyPassword"
-    )
+    val releaseStoreFile = signingValue("ADSCREEN_KEYSTORE_FILE")
+    val releaseStorePassword = signingValue("ADSCREEN_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = signingValue("ADSCREEN_KEY_ALIAS")
+    val releaseKeyPassword = signingValue("ADSCREEN_KEY_PASSWORD")
     val releaseKeystore = releaseStoreFile?.let { rootProject.file(it) }
     val releaseSigningReady =
         releaseStoreFile != null &&
@@ -78,9 +47,9 @@ android {
 
     if (releaseTaskRequested && !releaseSigningReady) {
         throw GradleException(
-            "Release signing is not configured. Add apps/android/keystore/keystore.properties " +
-                "or set ADSCREEN_KEYSTORE_FILE, ADSCREEN_KEYSTORE_PASSWORD, " +
-                "ADSCREEN_KEY_ALIAS, and ADSCREEN_KEY_PASSWORD."
+            "Release signing is not configured. Set ADSCREEN_KEYSTORE_FILE, " +
+                "ADSCREEN_KEYSTORE_PASSWORD, ADSCREEN_KEY_ALIAS, and " +
+                "ADSCREEN_KEY_PASSWORD from CI/CD secrets."
         )
     }
 
@@ -94,11 +63,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "APP_NAME", "\"AdScreen Platform\"")
-        val overridePin =
-            (project.findProperty("adscreen.overridePin") as String?)
-                ?: System.getenv("ADSCREEN_OVERRIDE_PIN")
-                ?: "2580"
-        buildConfigField("String", "SERVER_OVERRIDE_PIN", "\"$overridePin\"")
     }
 
     buildTypes {
@@ -148,10 +112,9 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             isDebuggable = true
-            // Sideload updates are only accepted when the signing key matches the
-            // previously installed APK. CI builds therefore use the same
-            // committed release keystore for debug artifacts. If the keystore is
-            // missing locally, fall back to the default debug signing config.
+            // Debug builds use the release key when CI signing secrets are
+            // available so OTA upgrades stay signature-compatible. Otherwise
+            // the standard Android debug keystore is used.
             signingConfig =
                 if (releaseSigningReady) {
                     signingConfigs.getByName("release")

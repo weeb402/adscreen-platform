@@ -179,9 +179,9 @@ export function buildManifestEtag(
 }
 
 /**
- * Rewrites storage paths into working download URLs. Public bucket URLs are
- * preferred because they never expire and stay valid after the Android player
- * caches the manifest; presigned URLs are a 7-day fallback for private buckets.
+ * Rewrites storage paths into working download URLs. The Supabase media bucket
+ * is private, so players get service-role signed URLs (7 days). Providers with
+ * an explicitly configured public base URL may still return a stable URL.
  */
 export async function signManifestItems(items: ManifestItem[]): Promise<ManifestItem[]> {
   const storage = getStorageProvider();

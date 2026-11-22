@@ -13,6 +13,10 @@ class UpdateWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        // TODO(RE-ENABLE-OTA): Uncomment after multi-version APK testing is complete.
+        // The worker class, imports and all OTA helpers are retained. Only the
+        // active execution path is commented out so stale queued work is a no-op.
+        /* OTA_DISABLED_FOR_VERSION_TESTING
         return try {
             val keyStoreManager = KeyStoreManager(applicationContext)
             val serverUrl = keyStoreManager.getServerUrl()
@@ -43,6 +47,8 @@ class UpdateWorker(
             Log.w(TAG, "UpdateWorker failed", e)
             Result.retry()
         }
+        */
+        return Result.success()
     }
 
     companion object {

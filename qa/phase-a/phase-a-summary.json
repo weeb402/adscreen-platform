@@ -1,0 +1,65 @@
+{
+  "links": {
+    "passes": true,
+    "linksMatch": true,
+    "loginHttp200": true,
+    "signupHttp200": true,
+    "webPlayerHidden": true
+  },
+  "headingOverflow": {
+    "passes": true,
+    "details": [
+      {
+        "width": 1440,
+        "containsStarted": true,
+        "intersects": false,
+        "noHorizScroll": true
+      },
+      {
+        "width": 1100,
+        "containsStarted": true,
+        "intersects": false,
+        "noHorizScroll": true
+      },
+      {
+        "width": 820,
+        "containsStarted": true,
+        "intersects": false,
+        "noHorizScroll": true
+      },
+      {
+        "width": 390,
+        "containsStarted": true,
+        "intersects": false,
+        "noHorizScroll": true
+      }
+    ]
+  },
+  "noTabs": {
+    "passes": true,
+    "tablistsCount": 0,
+    "tabsCount": 0
+  },
+  "noScripts": {
+    "passes": true,
+    "forbiddenScriptLinksFound": []
+  },
+  "forbiddenPhrases": {
+    "passes": true,
+    "violations": []
+  },
+  "navPill": {
+    "passes": true,
+    "navStyles": {
+      "background": "rgba(255, 255, 255, 0.96)",
+      "borderRadius": "9999px",
+      "boxShadow": "rgba(0, 0, 0, 0.1) 0px 6px 24px 0px"
+    }
+  },
+  "axe": {
+    "passes": true,
+    "totalViolations": 0,
+    "seriousOrCriticalCount": 0,
+    "violations": []
+  }
+}

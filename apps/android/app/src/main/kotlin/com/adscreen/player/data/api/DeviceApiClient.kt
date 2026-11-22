@@ -377,4 +377,39 @@ class DeviceApiClient(
             Result.failure(e)
         }
     }
+
+    /**
+     * Uploads a low-resolution JPEG screen preview. The backend stores it in
+     * private Supabase Storage and returns only a signed URL to portal users.
+     */
+    suspend fun uploadSnapshot(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String,
+        jpegBytes: ByteArray
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/device/snapshot")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+                .header("Content-Type", "image/jpeg")
+                .post(jpegBytes.toRequestBody("image/jpeg".toMediaType()))
+                .build()
+
+            val response = client.newCall(request).execute()
+            val bodyStr = response.body?.string().orEmpty()
+
+            if (response.code == 401) {
+                throw DeviceUnpairedException("Snapshot upload rejected this device credential")
+            }
+            if (response.isSuccessful) {
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception("Snapshot upload failed (${response.code}): $bodyStr"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }

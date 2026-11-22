@@ -48,6 +48,7 @@ export async function POST(req: NextRequest) {
       .from("device_commands")
       .update({
         status: targetStatus as "acknowledged" | "succeeded" | "failed",
+        delivered_at: nowIso,
         acked_at: nowIso,
       })
       .eq("id", commandId)

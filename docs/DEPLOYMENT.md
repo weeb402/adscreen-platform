@@ -52,12 +52,23 @@ Set environment variables on your hosting provider:
    ```bash
    keytool -genkey -v -keystore adscreen-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias adscreen
    ```
-2. Build signed release APK:
+2. Export the keystore as base64 and configure these CI/CD secrets:
+   - `ADSCREEN_KEYSTORE_BASE64=<base64-of-adscreen-release.jks>`
+   - `ADSCREEN_KEYSTORE_PASSWORD=<store-password>`
+   - `ADSCREEN_KEY_ALIAS=adscreen`
+   - `ADSCREEN_KEY_PASSWORD=<key-password>`
+3. Build signed release APK locally or in CI:
    ```bash
    cd apps/android
+   ADSCREEN_KEYSTORE_FILE=/secure/path/adscreen-release.jks \
+   ADSCREEN_KEYSTORE_PASSWORD=<store-password> \
+   ADSCREEN_KEY_ALIAS=adscreen \
+   ADSCREEN_KEY_PASSWORD=<key-password> \
    ./gradlew assembleRelease
    ```
-3. Verify release signing:
+   Gradle reads signing material only from environment variables; no keystore file is committed.
+4. Verify release signing. CI requires the full SHA-256 certificate fingerprint
+   `B2:50:D6:35:8E:8F:E8:DB:AF:B4:00:0D:77:0F:77:3B:A2:AD:91:52:24:1B:7F:CF:9C:45:0C:8F:55:F0:E7:03`:
    ```bash
-   apksigner verify --verbose apps/android/app/build/outputs/apk/release/app-release.apk
+   apksigner verify --print-certs apps/android/app/build/outputs/apk/release/app-release.apk
    ```

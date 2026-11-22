@@ -6,12 +6,10 @@ local.properties
 captures/
 .cxx/
 
-# Android signing material. The committed keystore below gives CI a stable
-# signature so in-app updates can install over the previous build.
+# Android signing material is supplied only through environment variables/CI
+# secrets. These files must never be committed.
 *.jks
 *.keystore
+*.pfx
 keystore.properties
 keystore/
-!keystore/
-!keystore/adscreen-release.jks
-!keystore/keystore.properties

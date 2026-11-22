@@ -33,6 +33,11 @@ Every database table with tenant data incorporates an `org_id` column with stric
 - `recovery_key` is generated at device claim via HKDF from the master secret (`RECOVERY_MASTER_SECRET`), which lives solely in server environment secrets.
 - Replay protection: counter increases monotonically; time window is 10 minutes with clock-skew tolerance.
 
+### 2.4 Kiosk Exit Controls
+- There is no shared static PIN, USB key file, or build-time override credential.
+- Exiting kiosk mode requires either the per-device Exit PIN synced from the server or a valid PBKDF2/HMAC Emergency Recovery code.
+- Successful recovery records an `emergency_recovery_used` event for audit.
+
 ---
 
 ## 3. Web & Edge Hardening
@@ -41,5 +46,5 @@ Every database table with tenant data incorporates an `org_id` column with stric
 - **WebView Hardening in Android Player:**
   - `allowFileAccess = false`
   - `allowContentAccess = false`
-  - No exposed JavaScript interfaces (`removeJavascriptInterface`)
-  - Navigation constrained to approved manifest URL domains
+  - No JavaScript bridge is registered (`addJavascriptInterface` is never used)
+  - Navigation restricted to `http`/`https` schemes; website creatives run in a WebView with no file or content access

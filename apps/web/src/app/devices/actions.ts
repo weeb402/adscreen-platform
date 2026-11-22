@@ -46,6 +46,7 @@ const VALID_COMMAND_TYPES = new Set([
   "set_orientation",
   "rotate_secret",
   "reboot",
+  "capture_snapshot",
 ]);
 
 function normalizeCommandType(rawType: string): string | null {

@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>V3 Dashboard to Screen Sync</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 1920px;
+      height: 1080px;
+      background: #f1f5f9;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    #stage {
+      width: 1920px;
+      height: 1080px;
+      position: relative;
+      transform-origin: 50% 50%;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <svg viewBox="0 0 1920 1080" width="1920" height="1080">
+      <defs>
+        <filter id="winShadow" x="-10%" y="-10%" width="120%" height="120%">
+          <feDropShadow dx="0" dy="16" stdDeviation="24" flood-color="#0f172a" flood-opacity="0.12"/>
+        </filter>
+        <filter id="cursorShadow" x="-30%" y="-30%" width="160%" height="160%">
+          <feDropShadow dx="2" dy="8" stdDeviation="8" flood-color="#000000" flood-opacity="0.25"/>
+        </filter>
+
+        <linearGradient id="adGradOld" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#3b82f6"/>
+          <stop offset="100%" stop-color="#1d4ed8"/>
+        </linearGradient>
+
+        <linearGradient id="adGradNew" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#D60002"/>
+          <stop offset="100%" stop-color="#990001"/>
+        </linearGradient>
+
+        <clipPath id="standeeMiniClip">
+          <rect x="15" y="15" width="270" height="510" rx="12"/>
+        </clipPath>
+      </defs>
+
+      <!-- Background Daylight Workstation / Studio Environment -->
+      <rect width="1920" height="1080" fill="#f8fafc"/>
+      <rect y="840" width="1920" height="240" fill="#e2e8f0"/>
+      <line x1="0" y1="840" x2="1920" y2="840" stroke="#cbd5e1" stroke-width="2"/>
+
+      <!-- 1. Central Management Dashboard Window (1320 x 780 px) -->
+      <g transform="translate(100, 50)" filter="url(#winShadow)">
+        <rect x="0" y="0" width="1320" height="760" rx="24" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+
+        <!-- Top Header Bar -->
+        <rect x="0" y="0" width="1320" height="74" rx="24" fill="#0f172a"/>
+        <text x="40" y="47" font-weight="900" font-size="28" fill="#ffffff" letter-spacing="1">ADSCREEN PLATFORM</text>
+
+        <!-- Status Pill in Header -->
+        <g id="statusHeaderPill" transform="translate(1040, 18)">
+          <rect x="0" y="0" width="240" height="38" rx="19" fill="#1e293b"/>
+          <circle id="statusDot" cx="24" cy="19" r="7" fill="#eab308"/>
+          <text id="statusText" x="42" y="24" font-weight="700" font-size="14" fill="#ffffff">SYNCHRONIZING...</text>
+        </g>
+
+        <!-- Sidebar Navigation (280px width) -->
+        <g transform="translate(0, 74)">
+          <rect x="0" y="0" width="260" height="686" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+
+          <g transform="translate(24, 30)">
+            <rect x="0" y="0" width="212" height="48" rx="12" fill="#fee2e2"/>
+            <text x="20" y="31" font-weight="800" font-size="18" fill="#D60002">Playlists</text>
+          </g>
+
+          <g transform="translate(24, 90)">
+            <text x="20" y="31" font-weight="700" font-size="18" fill="#64748b">Media Library</text>
+          </g>
+
+          <g transform="translate(24, 150)">
+            <text x="20" y="31" font-weight="700" font-size="18" fill="#64748b">Screens &amp; Kiosks</text>
+          </g>
+
+          <g transform="translate(24, 210)">
+            <text x="20" y="31" font-weight="700" font-size="18" fill="#64748b">Schedule</text>
+          </g>
+        </g>
+
+        <!-- Main Content Area: Playlist Editor -->
+        <g transform="translate(290, 100)">
+          <text x="20" y="35" font-weight="900" font-size="32" fill="#0f172a">ENTRANCE PLAYLIST</text>
+          <text x="20" y="70" font-weight="500" font-size="18" fill="#64748b">Target screen: Entrance Standee #01 (Android 14)</text>
+
+          <!-- Playlist Items Container -->
+          <g id="playlistBox" transform="translate(20, 100)">
+            <rect x="0" y="0" width="970" height="400" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="8 8"/>
+            <text x="485" y="50" font-weight="700" font-size="20" fill="#94a3b8" text-anchor="middle">ACTIVE CAMPAIGN SLOTS</text>
+
+            <!-- Slot 1: Morning Promo -->
+            <g transform="translate(40, 80)">
+              <rect x="0" y="0" width="420" height="120" rx="16" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+              <rect x="15" y="15" width="90" height="90" rx="10" fill="#0284c7"/>
+              <text x="60" y="65" font-weight="900" font-size="16" fill="#ffffff" text-anchor="middle">IMAGE</text>
+              <text x="125" y="55" font-weight="800" font-size="22" fill="#0f172a">Summer_Sale.jpg</text>
+              <text x="125" y="85" font-size="16" fill="#64748b">Duration: 15s • Priority 1</text>
+            </g>
+
+            <!-- Slot 2: Drop target container -->
+            <g id="dropSlot" transform="translate(490, 80)">
+              <rect x="0" y="0" width="440" height="120" rx="16" fill="#ffffff" stroke="#D60002" stroke-width="2"/>
+              <rect x="15" y="15" width="90" height="90" rx="10" fill="#D60002"/>
+              <text x="60" y="65" font-weight="900" font-size="16" fill="#ffffff" text-anchor="middle">VIDEO</text>
+              <text x="125" y="55" font-weight="800" font-size="22" fill="#0f172a">New_BOGO_Promo.mp4</text>
+              <text x="125" y="85" font-size="16" fill="#64748b">Duration: 30s • Offline Ready</text>
+            </g>
+
+            <!-- Action Button: Push Sync -->
+            <g id="syncButton" transform="translate(40, 240)">
+              <rect x="0" y="0" width="300" height="64" rx="32" fill="#D60002"/>
+              <text x="150" y="40" font-weight="900" font-size="20" fill="#ffffff" text-anchor="middle">PUSH TO SCREEN</text>
+            </g>
+          </g>
+        </g>
+      </g>
+
+      <!-- 2. Adjacent Physical Standee (Hardware Preview on Right, 420 x 780 px) -->
+      <g transform="translate(1500, 140)" filter="url(#winShadow)">
+        <ellipse cx="150" cy="620" rx="180" ry="20" fill="#1e293b" opacity="0.2"/>
+        <rect x="40" y="590" width="220" height="24" rx="12" fill="#334155"/>
+        <rect x="120" y="560" width="60" height="34" fill="#1e293b"/>
+        <rect x="0" y="0" width="300" height="560" rx="20" fill="#0f172a" stroke="#334155" stroke-width="4"/>
+
+        <g clip-path="url(#standeeMiniClip)">
+          <!-- Old Ad -->
+          <g id="standeeOldAd">
+            <rect x="15" y="15" width="270" height="510" rx="12" fill="url(#adGradOld)"/>
+            <text x="150" y="180" font-weight="900" font-size="24" fill="#ffffff" text-anchor="middle">SUMMER SALE</text>
+            <text x="150" y="240" font-weight="700" font-size="36" fill="#ffffff" text-anchor="middle">50% OFF</text>
+          </g>
+          <!-- New Synced Ad (Slides in on sync) -->
+          <g id="standeeNewAd" transform="translate(300, 0)">
+            <rect x="15" y="15" width="270" height="510" rx="12" fill="url(#adGradNew)"/>
+            <text x="150" y="160" font-weight="900" font-size="24" fill="#ffffff" text-anchor="middle">NEW PROMO</text>
+            <circle cx="150" cy="280" r="60" fill="#ffffff"/>
+            <text x="150" y="275" font-weight="900" font-size="22" fill="#D60002" text-anchor="middle">BUY 1</text>
+            <text x="150" y="302" font-weight="900" font-size="22" fill="#D60002" text-anchor="middle">GET 1</text>
+            <text x="150" y="440" font-weight="700" font-size="16" fill="#ffffff" text-anchor="middle">NOW LIVE</text>
+          </g>
+        </g>
+      </g>
+
+      <!-- 3. Animated Cursor with Highlight Ring -->
+      <g id="cursorGroup" transform="translate(600, 400)" filter="url(#cursorShadow)">
+        <polygon points="0,0 0,32 8,24 16,36 22,33 14,21 26,21" fill="#0f172a" stroke="#ffffff" stroke-width="2"/>
+        <circle id="cursorRing" cx="0" cy="0" r="0" fill="none" stroke="#D60002" stroke-width="4" opacity="0"/>
+      </g>
+    </svg>
+  </div>
+
+  <script>
+    const stage = document.getElementById("stage");
+    const cursorGroup = document.getElementById("cursorGroup");
+    const cursorRing = document.getElementById("cursorRing");
+    const dropSlot = document.getElementById("dropSlot");
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const standeeOldAd = document.getElementById("standeeOldAd");
+    const standeeNewAd = document.getElementById("standeeNewAd");
+
+    window.seek = function(t) {
+      const loopT = t % 10.0;
+
+      let camX = 0;
+      let camScale = 1.0;
+      if (loopT >= 0.4 && loopT <= 9.6) {
+        const midT = (loopT - 0.4) / 9.2;
+        const midAngle = midT * 2 * Math.PI;
+        camX = Math.sin(midAngle) * 50;
+        camScale = 1.0 + (1 - Math.cos(midAngle)) * 0.04;
+      }
+      stage.style.transform = `scale(${camScale}) translateX(${camX}px)`;
+
+      if (loopT < 2.5) {
+        const p = loopT / 2.5;
+        const curX = 350 + p * 380;
+        const curY = 550 - p * 200;
+        cursorGroup.setAttribute("transform", `translate(${curX}, ${curY})`);
+        cursorRing.setAttribute("opacity", "0");
+        dropSlot.setAttribute("opacity", (p).toString());
+        statusDot.setAttribute("fill", "#eab308");
+        statusText.textContent = "IDLE • 1 SCREEN";
+        standeeOldAd.setAttribute("transform", "translate(0, 0)");
+        standeeNewAd.setAttribute("transform", "translate(300, 0)");
+      } else if (loopT >= 2.5 && loopT < 4.0) {
+        cursorGroup.setAttribute("transform", "translate(730, 350)");
+        dropSlot.setAttribute("opacity", "1");
+        const clickP = (loopT - 2.5) / 1.5;
+        if (clickP < 0.5) {
+          cursorRing.setAttribute("opacity", "1");
+          cursorRing.setAttribute("r", (clickP * 60).toString());
+        } else {
+          cursorRing.setAttribute("opacity", "0");
+        }
+      } else if (loopT >= 4.0 && loopT < 6.5) {
+        const p = (loopT - 4.0) / 2.5;
+        const curX = 730 - p * 360;
+        const curY = 350 + p * 120;
+        cursorGroup.setAttribute("transform", `translate(${curX}, ${curY})`);
+        if (p > 0.8) {
+          statusDot.setAttribute("fill", "#22c55e");
+          statusText.textContent = "SYNCED • ONLINE";
+        }
+      } else if (loopT >= 6.5 && loopT < 8.0) {
+        cursorGroup.setAttribute("transform", "translate(370, 470)");
+        statusDot.setAttribute("fill", "#22c55e");
+        statusText.textContent = "SYNCED • ONLINE";
+        const syncP = (loopT - 6.5) / 1.0;
+        if (syncP <= 1.0) {
+          const ease = syncP * syncP * (3 - 2 * syncP);
+          standeeOldAd.setAttribute("transform", `translate(${-300 * ease}, 0)`);
+          standeeNewAd.setAttribute("transform", `translate(${300 * (1 - ease)}, 0)`);
+        } else {
+          standeeOldAd.setAttribute("transform", "translate(-300, 0)");
+          standeeNewAd.setAttribute("transform", "translate(0, 0)");
+        }
+      } else if (loopT >= 8.0 && loopT < 9.0) {
+        // Return transition finishes by 9.0s
+        const returnP = (loopT - 8.0) / 1.0;
+        const ease = returnP * returnP * (3 - 2 * returnP);
+        cursorGroup.setAttribute("transform", `translate(${370 - ease * 20}, ${470 + ease * 80})`);
+        standeeNewAd.setAttribute("transform", `translate(${-300 * ease}, 0)`);
+        standeeOldAd.setAttribute("transform", `translate(${300 * (1 - ease)}, 0)`);
+      } else {
+        // Settled in start state (9.0s to 10.0s matches t=0)
+        cursorGroup.setAttribute("transform", "translate(350, 550)");
+        standeeNewAd.setAttribute("transform", "translate(300, 0)");
+        standeeOldAd.setAttribute("transform", "translate(0, 0)");
+        statusDot.setAttribute("fill", "#eab308");
+        statusText.textContent = "IDLE • 1 SCREEN";
+      }
+    };
+
+    window.seek(0);
+  </script>
+</body>
+</html>

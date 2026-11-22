@@ -31,6 +31,7 @@ export async function POST(
       .update({
         status,
         result_message: resultMessage,
+        delivered_at: nowIso,
         acked_at: nowIso,
       })
       .eq("id", commandId)

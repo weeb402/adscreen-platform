@@ -28,26 +28,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: { code: "DB_ERROR", message: error.message } }, { status: 500 });
   }
 
-  // Mark retrieved commands as 'delivered' (still scoped by device + org).
-  if (commands && commands.length > 0) {
-    const ids = commands.map((c) => c.id);
-    const { error: deliverError } = await supabase
-      .from("device_commands")
-      .update({
-        status: "delivered",
-        delivered_at: nowIso,
-      })
-      .in("id", ids)
-      .eq("device_id", device.id)
-      .eq("org_id", device.org_id);
-
-    if (deliverError) {
-      return NextResponse.json(
-        { error: { code: "DB_ERROR", message: deliverError.message } },
-        { status: 500 }
-      );
-    }
-  }
-
+  // Retrieval is not delivery proof. Commands remain pending until the device
+  // posts an acknowledgement to the ack endpoint.
   return NextResponse.json({ commands: commands || [] });
 }

@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>V2 Tablet Kiosk & Secure Exit</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 1920px;
+      height: 1080px;
+      background: #f8fafc;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    #stage {
+      width: 1920px;
+      height: 1080px;
+      position: relative;
+      transform-origin: 50% 50%;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <svg viewBox="0 0 1920 1080" width="1920" height="1080">
+      <defs>
+        <!-- Bright Daylight Café Environment -->
+        <linearGradient id="wallBack" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#ffffff"/>
+          <stop offset="100%" stop-color="#f1f5f9"/>
+        </linearGradient>
+
+        <linearGradient id="marbleCounter" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#f8fafc"/>
+          <stop offset="50%" stop-color="#edf2f7"/>
+          <stop offset="100%" stop-color="#f8fafc"/>
+        </linearGradient>
+
+        <linearGradient id="adGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#D60002"/>
+          <stop offset="100%" stop-color="#990001"/>
+        </linearGradient>
+
+        <filter id="softCardShadow" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="0" dy="20" stdDeviation="28" flood-color="#0f172a" flood-opacity="0.16"/>
+        </filter>
+
+        <filter id="pinShadow" x="-30%" y="-30%" width="160%" height="160%">
+          <feDropShadow dx="0" dy="16" stdDeviation="24" flood-color="#000000" flood-opacity="0.28"/>
+        </filter>
+
+        <clipPath id="tabletClip">
+          <rect x="24" y="24" width="992" height="612" rx="20"/>
+        </clipPath>
+      </defs>
+
+      <!-- 1. Background Bright Daylight Shop / Café Counter -->
+      <rect width="1920" height="780" fill="url(#wallBack)"/>
+      <rect y="780" width="1920" height="300" fill="url(#marbleCounter)"/>
+      <line x1="0" y1="780" x2="1920" y2="780" stroke="#cbd5e1" stroke-width="3"/>
+
+      <!-- Ambient Wall Shelves -->
+      <rect x="240" y="220" width="360" height="12" rx="6" fill="#e2e8f0"/>
+      <rect x="1320" y="180" width="400" height="12" rx="6" fill="#e2e8f0"/>
+
+      <!-- 2. Tablet Stand Hardware (Center) -->
+      <g transform="translate(960, 800)">
+        <ellipse cx="0" cy="0" rx="260" ry="28" fill="#1e293b" opacity="0.18" filter="url(#softCardShadow)"/>
+        <rect x="-45" y="-160" width="90" height="160" rx="10" fill="#64748b"/>
+        <rect x="-60" y="-150" width="120" height="24" rx="8" fill="#94a3b8"/>
+      </g>
+
+      <!-- 3. Landscape Commercial Tablet (1040 x 660 px) -->
+      <g id="tabletGroup" transform="translate(440, 150)">
+        <!-- Tablet Chassis & Outer Bezel -->
+        <rect x="0" y="0" width="1040" height="660" rx="36" fill="#0f172a" stroke="#334155" stroke-width="6" filter="url(#softCardShadow)"/>
+
+        <!-- Display Screen Screen Content -->
+        <g clip-path="url(#tabletClip)">
+
+          <!-- Full-screen Playing Ad -->
+          <g id="adLayer">
+            <rect x="24" y="24" width="992" height="612" fill="url(#adGrad)"/>
+            <text x="520" y="180" font-weight="900" font-size="48" fill="#ffffff" text-anchor="middle" letter-spacing="3">SMOOTHIE BAR SPECIAL</text>
+            <text x="520" y="240" font-weight="600" font-size="24" fill="#ffffff" fill-opacity="0.9" text-anchor="middle">Fresh Cold-Pressed Juices Everyday</text>
+
+            <rect x="370" y="310" width="300" height="80" rx="40" fill="#ffffff"/>
+            <text x="520" y="360" font-weight="900" font-size="30" fill="#D60002" text-anchor="middle">ORDER NOW</text>
+
+            <text x="520" y="520" font-weight="700" font-size="18" fill="#ffffff" fill-opacity="0.8" text-anchor="middle">Tap screen 5 times to access admin controls</text>
+          </g>
+
+          <!-- Tap Ripple Ring -->
+          <circle id="tapRipple" cx="950" cy="80" r="0" fill="#ffffff" fill-opacity="0"/>
+
+          <!-- Dimming Overlay -->
+          <rect id="dimOverlay" x="24" y="24" width="992" height="612" fill="#0f172a" opacity="0"/>
+
+          <!-- PIN Dialog (Center) -->
+          <g id="pinDialog" transform="translate(320, 80)" opacity="0" filter="url(#pinShadow)">
+            <rect x="0" y="0" width="400" height="500" rx="24" fill="#ffffff"/>
+            <text x="200" y="65" font-weight="900" font-size="24" fill="#D60002" text-anchor="middle">ADMIN PIN RECOVERY</text>
+            <text x="200" y="100" font-size="14" fill="#64748b" text-anchor="middle">Device Owner LockTask Verification</text>
+
+            <!-- 4 PIN Circles -->
+            <g id="pinDots" transform="translate(100, 140)">
+              <circle id="dot1" cx="25" cy="0" r="14" fill="#e2e8f0"/>
+              <circle id="dot2" cx="75" cy="0" r="14" fill="#e2e8f0"/>
+              <circle id="dot3" cx="125" cy="0" r="14" fill="#e2e8f0"/>
+              <circle id="dot4" cx="175" cy="0" r="14" fill="#e2e8f0"/>
+            </g>
+
+            <!-- PIN Pad Keypad Grid (Clean 3x4) -->
+            <g transform="translate(65, 190)">
+              <rect x="0" y="0" width="70" height="60" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+              <text x="35" y="40" font-weight="700" font-size="22" fill="#1e293b" text-anchor="middle">1</text>
+              <rect x="100" y="0" width="70" height="60" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+              <text x="135" y="40" font-weight="700" font-size="22" fill="#1e293b" text-anchor="middle">2</text>
+              <rect x="200" y="0" width="70" height="60" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+              <text x="235" y="40" font-weight="700" font-size="22" fill="#1e293b" text-anchor="middle">3</text>
+
+              <rect x="0" y="75" width="70" height="60" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+              <text x="35" y="115" font-weight="700" font-size="22" fill="#1e293b" text-anchor="middle">4</text>
+              <rect x="100" y="75" width="70" height="60" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+              <text x="135" y="115" font-weight="700" font-size="22" fill="#1e293b" text-anchor="middle">5</text>
+              <rect x="200" y="75" width="70" height="60" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+              <text x="235" y="115" font-weight="700" font-size="22" fill="#1e293b" text-anchor="middle">6</text>
+
+              <rect x="0" y="150" width="70" height="60" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+              <text x="35" y="190" font-weight="700" font-size="22" fill="#1e293b" text-anchor="middle">7</text>
+              <rect x="100" y="150" width="70" height="60" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+              <text x="135" y="190" font-weight="700" font-size="22" fill="#1e293b" text-anchor="middle">8</text>
+              <rect x="200" y="150" width="70" height="60" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+              <text x="235" y="190" font-weight="700" font-size="22" fill="#1e293b" text-anchor="middle">9</text>
+
+              <rect x="100" y="225" width="70" height="60" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+              <text x="135" y="265" font-weight="700" font-size="22" fill="#1e293b" text-anchor="middle">0</text>
+            </g>
+          </g>
+
+          <!-- 4. Kiosk Mode Off Status Card -->
+          <g id="statusCard" transform="translate(270, 160)" opacity="0" filter="url(#pinShadow)">
+            <rect x="0" y="0" width="500" height="340" rx="28" fill="#ffffff"/>
+            <circle cx="250" cy="90" r="46" fill="#dcfce7"/>
+            <path d="M 235,90 L 246,102 L 268,78" stroke="#16a34a" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+            <text x="250" y="180" font-weight="900" font-size="32" fill="#166534" text-anchor="middle">KIOSK MODE OFF</text>
+            <text x="250" y="220" font-weight="600" font-size="18" fill="#475569" text-anchor="middle">Admin unlocked successfully</text>
+
+            <rect x="125" y="255" width="250" height="50" rx="25" fill="#f1f5f9"/>
+            <text x="250" y="286" font-weight="700" font-size="15" fill="#334155" text-anchor="middle">Device Lock Released</text>
+          </g>
+
+        </g>
+      </g>
+
+      <!-- 5. Fingertip pointer illustration -->
+      <g id="fingerGroup" transform="translate(1380, 240)" opacity="0">
+        <ellipse cx="0" cy="0" rx="36" ry="36" fill="#fcd34d" opacity="0.6"/>
+        <circle cx="0" cy="0" r="18" fill="#f59e0b"/>
+      </g>
+    </svg>
+  </div>
+
+  <script>
+    const stage = document.getElementById("stage");
+    const tapRipple = document.getElementById("tapRipple");
+    const dimOverlay = document.getElementById("dimOverlay");
+    const pinDialog = document.getElementById("pinDialog");
+    const statusCard = document.getElementById("statusCard");
+    const dot1 = document.getElementById("dot1");
+    const dot2 = document.getElementById("dot2");
+    const dot3 = document.getElementById("dot3");
+    const dot4 = document.getElementById("dot4");
+    const fingerGroup = document.getElementById("fingerGroup");
+
+    window.seek = function(t) {
+      const loopT = t % 8.0;
+
+      let camX = 0;
+      let camScale = 1.0;
+      if (loopT >= 0.5 && loopT <= 7.5) {
+        const midT = (loopT - 0.5) / 7.0;
+        const midAngle = midT * 2 * Math.PI;
+        camX = Math.sin(midAngle) * 35;
+        camScale = 1.0 + (1 - Math.cos(midAngle)) * 0.035;
+      }
+      stage.style.transform = `scale(${camScale}) translateX(${camX}px)`;
+
+      if (loopT < 1.0) {
+        dimOverlay.setAttribute("opacity", "0");
+        pinDialog.setAttribute("opacity", "0");
+        statusCard.setAttribute("opacity", "0");
+        fingerGroup.setAttribute("opacity", "0");
+        tapRipple.setAttribute("r", "0");
+        dot1.setAttribute("fill", "#e2e8f0");
+        dot2.setAttribute("fill", "#e2e8f0");
+        dot3.setAttribute("fill", "#e2e8f0");
+        dot4.setAttribute("fill", "#e2e8f0");
+      } else if (loopT >= 1.0 && loopT < 2.8) {
+        fingerGroup.setAttribute("opacity", "1");
+        const tapSubT = (loopT - 1.0) / 1.8;
+        const tapCycle = (tapSubT * 5) % 1;
+        tapRipple.setAttribute("r", (tapCycle * 45).toString());
+        tapRipple.setAttribute("fill-opacity", ((1 - tapCycle) * 0.7).toString());
+      } else if (loopT >= 2.8 && loopT < 3.4) {
+        fingerGroup.setAttribute("opacity", "0");
+        tapRipple.setAttribute("r", "0");
+        const p = (loopT - 2.8) / 0.6;
+        dimOverlay.setAttribute("opacity", (p * 0.65).toString());
+        pinDialog.setAttribute("opacity", (p).toString());
+        const dialogY = 160 - (p * 80);
+        pinDialog.setAttribute("transform", `translate(320, ${dialogY})`);
+      } else if (loopT >= 3.4 && loopT < 5.0) {
+        dimOverlay.setAttribute("opacity", "0.65");
+        pinDialog.setAttribute("opacity", "1");
+        pinDialog.setAttribute("transform", "translate(320, 80)");
+
+        const pinP = (loopT - 3.4) / 1.6;
+        dot1.setAttribute("fill", pinP > 0.2 ? "#D60002" : "#e2e8f0");
+        dot2.setAttribute("fill", pinP > 0.45 ? "#D60002" : "#e2e8f0");
+        dot3.setAttribute("fill", pinP > 0.7 ? "#D60002" : "#e2e8f0");
+        dot4.setAttribute("fill", pinP > 0.9 ? "#D60002" : "#e2e8f0");
+      } else if (loopT >= 5.0 && loopT < 6.4) {
+        pinDialog.setAttribute("opacity", "0");
+        statusCard.setAttribute("opacity", "1");
+        dimOverlay.setAttribute("opacity", "0.75");
+      } else if (loopT >= 6.4 && loopT < 7.2) {
+        const outP = (loopT - 6.4) / 0.8;
+        const ease = outP * outP * (3 - 2 * outP);
+        statusCard.setAttribute("opacity", (1 - ease).toString());
+        dimOverlay.setAttribute("opacity", ((1 - ease) * 0.75).toString());
+        dot1.setAttribute("fill", "#e2e8f0");
+        dot2.setAttribute("fill", "#e2e8f0");
+        dot3.setAttribute("fill", "#e2e8f0");
+        dot4.setAttribute("fill", "#e2e8f0");
+      } else {
+        // Settled in start state (7.2s to 8.0s matches t=0)
+        statusCard.setAttribute("opacity", "0");
+        dimOverlay.setAttribute("opacity", "0");
+        pinDialog.setAttribute("opacity", "0");
+        fingerGroup.setAttribute("opacity", "0");
+        tapRipple.setAttribute("r", "0");
+        dot1.setAttribute("fill", "#e2e8f0");
+        dot2.setAttribute("fill", "#e2e8f0");
+        dot3.setAttribute("fill", "#e2e8f0");
+        dot4.setAttribute("fill", "#e2e8f0");
+      }
+    };
+
+    window.seek(0);
+  </script>
+</body>
+</html>

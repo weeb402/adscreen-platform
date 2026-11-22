@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>V5 Wall of Screens - Full Bleed Section</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 1920px;
+      height: 1080px;
+      background: #f8fafc;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    #stage {
+      width: 2400px;
+      height: 1080px;
+      position: relative;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <svg viewBox="0 0 2400 1080" width="2400" height="1080">
+      <defs>
+        <!-- Bright Daylight Showroom Architecture Gradients -->
+        <linearGradient id="showroomWall" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#ffffff"/>
+          <stop offset="60%" stop-color="#f8fafc"/>
+          <stop offset="100%" stop-color="#e2e8f0"/>
+        </linearGradient>
+
+        <linearGradient id="showroomFloor" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#f1ede6"/>
+          <stop offset="60%" stop-color="#e2d9cd"/>
+          <stop offset="100%" stop-color="#d4c7b5"/>
+        </linearGradient>
+
+        <linearGradient id="redScreen" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#D60002"/>
+          <stop offset="100%" stop-color="#990001"/>
+        </linearGradient>
+
+        <linearGradient id="blueScreen" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#0284c7"/>
+          <stop offset="100%" stop-color="#0369a1"/>
+        </linearGradient>
+
+        <linearGradient id="amberScreen" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#d97706"/>
+          <stop offset="100%" stop-color="#b45309"/>
+        </linearGradient>
+
+        <filter id="screenGlow">
+          <feDropShadow dx="0" dy="16" stdDeviation="24" flood-color="#0f172a" flood-opacity="0.2"/>
+        </filter>
+
+        <clipPath id="screenClip1"><rect x="15" y="15" width="370" height="690" rx="16"/></clipPath>
+        <clipPath id="screenClip2"><rect x="15" y="15" width="370" height="690" rx="16"/></clipPath>
+        <clipPath id="screenClip3"><rect x="15" y="15" width="370" height="690" rx="16"/></clipPath>
+        <clipPath id="screenClip4"><rect x="15" y="15" width="370" height="690" rx="16"/></clipPath>
+      </defs>
+
+      <!-- 1. Showroom Background -->
+      <rect width="2400" height="720" fill="url(#showroomWall)"/>
+      <rect y="720" width="2400" height="360" fill="url(#showroomFloor)"/>
+      <line x1="0" y1="720" x2="2400" y2="720" stroke="#cbd5e1" stroke-width="3"/>
+
+      <!-- Ambient Architectural Glass Columns in Background -->
+      <g stroke="#ffffff" stroke-width="2" stroke-opacity="0.6">
+        <line x1="0" y1="800" x2="2400" y2="800"/>
+        <line x1="0" y1="900" x2="2400" y2="900"/>
+        <line x1="0" y1="1000" x2="2400" y2="1000"/>
+      </g>
+
+      <!-- 2. Row of 4 Digital Standees (Synchronized Fleet in Showroom) -->
+
+      <!-- Standee 1 (x: 180) -->
+      <g id="screenUnit1" transform="translate(180, 100)" filter="url(#screenGlow)">
+        <ellipse cx="200" cy="790" rx="220" ry="24" fill="#1e293b" opacity="0.2"/>
+        <rect x="25" y="750" width="350" height="24" rx="12" fill="#334155"/>
+        <rect x="160" y="720" width="80" height="34" fill="#1e293b"/>
+        <rect x="0" y="0" width="400" height="720" rx="24" fill="#0f172a" stroke="#1e293b" stroke-width="4"/>
+        <g clip-path="url(#screenClip1)">
+          <g id="adContent1">
+            <rect x="15" y="15" width="370" height="690" rx="16" fill="url(#redScreen)"/>
+            <text x="200" y="100" font-weight="900" font-size="28" fill="#ffffff" text-anchor="middle" letter-spacing="2">STORE NETWORK</text>
+            <circle cx="200" cy="300" r="80" fill="#ffffff"/>
+            <text x="200" y="295" font-weight="900" font-size="30" fill="#D60002" text-anchor="middle">BUY 1</text>
+            <text x="200" y="330" font-weight="900" font-size="30" fill="#D60002" text-anchor="middle">GET 1</text>
+            <text x="200" y="580" font-weight="700" font-size="20" fill="#ffffff" text-anchor="middle">SCREEN #01 • ENTRANCE</text>
+          </g>
+        </g>
+      </g>
+
+      <!-- Standee 2 (x: 720) -->
+      <g id="screenUnit2" transform="translate(720, 100)" filter="url(#screenGlow)">
+        <ellipse cx="200" cy="790" rx="220" ry="24" fill="#1e293b" opacity="0.2"/>
+        <rect x="25" y="750" width="350" height="24" rx="12" fill="#334155"/>
+        <rect x="160" y="720" width="80" height="34" fill="#1e293b"/>
+        <rect x="0" y="0" width="400" height="720" rx="24" fill="#0f172a" stroke="#1e293b" stroke-width="4"/>
+        <g clip-path="url(#screenClip2)">
+          <g id="adContent2">
+            <rect x="15" y="15" width="370" height="690" rx="16" fill="url(#blueScreen)"/>
+            <text x="200" y="100" font-weight="900" font-size="28" fill="#ffffff" text-anchor="middle" letter-spacing="2">NEW ARRIVALS</text>
+            <rect x="60" y="220" width="280" height="200" rx="20" fill="#ffffff"/>
+            <text x="200" y="325" font-weight="900" font-size="38" fill="#0284c7" text-anchor="middle">50% OFF</text>
+            <text x="200" y="580" font-weight="700" font-size="20" fill="#ffffff" text-anchor="middle">SCREEN #02 • AISLE A</text>
+          </g>
+        </g>
+      </g>
+
+      <!-- Standee 3 (x: 1260) -->
+      <g id="screenUnit3" transform="translate(1260, 100)" filter="url(#screenGlow)">
+        <ellipse cx="200" cy="790" rx="220" ry="24" fill="#1e293b" opacity="0.2"/>
+        <rect x="25" y="750" width="350" height="24" rx="12" fill="#334155"/>
+        <rect x="160" y="720" width="80" height="34" fill="#1e293b"/>
+        <rect x="0" y="0" width="400" height="720" rx="24" fill="#0f172a" stroke="#1e293b" stroke-width="4"/>
+        <g clip-path="url(#screenClip3)">
+          <g id="adContent3">
+            <rect x="15" y="15" width="370" height="690" rx="16" fill="url(#amberScreen)"/>
+            <text x="200" y="100" font-weight="900" font-size="28" fill="#ffffff" text-anchor="middle" letter-spacing="2">SUMMER FEST</text>
+            <circle cx="200" cy="300" r="80" fill="#ffffff"/>
+            <text x="200" y="315" font-weight="900" font-size="34" fill="#d97706" text-anchor="middle">SPECIAL</text>
+            <text x="200" y="580" font-weight="700" font-size="20" fill="#ffffff" text-anchor="middle">SCREEN #03 • CHECKOUT</text>
+          </g>
+        </g>
+      </g>
+
+      <!-- Standee 4 (x: 1800) -->
+      <g id="screenUnit4" transform="translate(1800, 100)" filter="url(#screenGlow)">
+        <ellipse cx="200" cy="790" rx="220" ry="24" fill="#1e293b" opacity="0.2"/>
+        <rect x="25" y="750" width="350" height="24" rx="12" fill="#334155"/>
+        <rect x="160" y="720" width="80" height="34" fill="#1e293b"/>
+        <rect x="0" y="0" width="400" height="720" rx="24" fill="#0f172a" stroke="#1e293b" stroke-width="4"/>
+        <g clip-path="url(#screenClip4)">
+          <g id="adContent4">
+            <rect x="15" y="15" width="370" height="690" rx="16" fill="url(#redScreen)"/>
+            <text x="200" y="100" font-weight="900" font-size="28" fill="#ffffff" text-anchor="middle" letter-spacing="2">MEMBERS CLUB</text>
+            <rect x="60" y="220" width="280" height="200" rx="20" fill="#ffffff"/>
+            <text x="200" y="325" font-weight="900" font-size="34" fill="#D60002" text-anchor="middle">JOIN FREE</text>
+            <text x="200" y="580" font-weight="700" font-size="20" fill="#ffffff" text-anchor="middle">SCREEN #04 • LOUNGE</text>
+          </g>
+        </g>
+      </g>
+    </svg>
+  </div>
+
+  <script>
+    const stage = document.getElementById("stage");
+    const adContent1 = document.getElementById("adContent1");
+    const adContent2 = document.getElementById("adContent2");
+    const adContent3 = document.getElementById("adContent3");
+    const adContent4 = document.getElementById("adContent4");
+
+    window.seek = function(t) {
+      // 8.0s loop
+      const loopT = t % 8.0;
+
+      // Slow lateral camera track (translate 0 -> -280px -> 0)
+      let camX = 0;
+      if (loopT <= 4.0) {
+        camX = -(loopT / 4.0) * 280;
+      } else {
+        camX = -280 + ((loopT - 4.0) / 4.0) * 280;
+      }
+      stage.style.transform = `translateX(${camX}px)`;
+
+      // Fleet sync pulse transition around t=3.5s to 4.5s
+      if (loopT > 3.5 && loopT < 4.5) {
+        const syncP = (loopT - 3.5) / 1.0;
+        const scale = 1.0 + Math.sin(syncP * Math.PI) * 0.05;
+        adContent1.setAttribute("transform", `scale(${scale})`);
+        adContent2.setAttribute("transform", `scale(${scale})`);
+        adContent3.setAttribute("transform", `scale(${scale})`);
+        adContent4.setAttribute("transform", `scale(${scale})`);
+      } else {
+        adContent1.setAttribute("transform", "scale(1)");
+        adContent2.setAttribute("transform", "scale(1)");
+        adContent3.setAttribute("transform", "scale(1)");
+        adContent4.setAttribute("transform", "scale(1)");
+      }
+    };
+
+    window.seek(0);
+  </script>
+</body>
+</html>

@@ -11,11 +11,14 @@ import {
 
 export const dynamic = "force-dynamic";
 
+type PlayerItemType = "image" | "video" | "website" | "url" | "instagram";
+
 type PlayerItem = {
   id: string;
   title: string;
-  type: "image" | "video" | "website";
+  type: PlayerItemType;
   url: string;
+  instagram_url?: string;
   poster?: string;
   durationSeconds: number;
   duration_ms?: number;
@@ -24,9 +27,23 @@ type PlayerItem = {
   state: "playing";
 };
 
+const PLAYER_ITEM_TYPES = new Set<PlayerItemType>([
+  "image",
+  "video",
+  "website",
+  "url",
+  "instagram",
+]);
+
 function toPlayerItem(item: ManifestItem, index: number): PlayerItem | null {
-  if (!item.url) return null;
-  const type = item.type === "video" ? "video" : "image";
+  const url = item.url || item.instagram_url;
+  if (!url) return null;
+
+  const type: PlayerItemType =
+    typeof item.type === "string" &&
+    PLAYER_ITEM_TYPES.has(item.type.toLowerCase() as PlayerItemType)
+      ? (item.type.toLowerCase() as PlayerItemType)
+      : "image";
   const durationMs =
     typeof item.duration_ms === "number" && item.duration_ms > 0
       ? Math.round(item.duration_ms)
@@ -36,7 +53,8 @@ function toPlayerItem(item: ManifestItem, index: number): PlayerItem | null {
     id: item.media_id || item.id || `item-${index}`,
     title: item.title || "Ad",
     type,
-    url: item.url,
+    url,
+    ...(item.instagram_url ? { instagram_url: item.instagram_url } : {}),
     durationSeconds: Math.max(1, Math.round(durationMs / 1000)),
     duration_ms: durationMs,
     fit_mode: item.fit_mode === "cover" ? "cover" : "contain",

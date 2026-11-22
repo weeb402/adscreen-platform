@@ -16,19 +16,19 @@ Android offers two distinct management levels for kiosk applications:
 - Developer Options & USB Debugging must be enabled.
 
 ### Steps
-1. Install the debug player APK:
+1. Install the signed release player APK:
    ```bash
-   adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
+   adb install -r apps/web/public/downloads/releases/adscreen-player-v1.3.5.apk
    ```
 2. Set the application as Device Owner:
    ```bash
-   adb shell dpm set-device-owner com.adscreen.player/.kiosk.KioskDeviceAdminReceiver
+   adb shell dpm set-device-owner com.adscreen.player/com.adscreen.player.receivers.KioskDeviceAdminReceiver
    ```
 3. Verify status:
    ```bash
    adb shell dumpsys device_policy
    ```
-   Look for `Admin: ComponentInfo{com.adscreen.player/com.adscreen.player.kiosk.KioskDeviceAdminReceiver}` under `Device Owner`.
+   Look for `Admin: ComponentInfo{com.adscreen.player/com.adscreen.player.receivers.KioskDeviceAdminReceiver}` under `Device Owner`.
 
 ### Common ADB Errors
 - `java.lang.IllegalStateException: Not allowed to set the device owner because there are already some accounts on the device`:
@@ -46,8 +46,8 @@ For commercial kiosk rollout on new/factory-reset devices:
 3. Scan the enrollment QR code generated from the dashboard containing:
    ```json
    {
-     "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "com.adscreen.player/.kiosk.KioskDeviceAdminReceiver",
-     "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": "https://download.yourdomain.com/adscreen-player.apk",
+     "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "com.adscreen.player/com.adscreen.player.receivers.KioskDeviceAdminReceiver",
+     "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.3.5.apk",
      "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM": "<SHA-256-hex-of-apk>",
      "android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE": {
        "server_url": "https://api.yourdomain.com",

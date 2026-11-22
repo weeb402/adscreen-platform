@@ -136,9 +136,10 @@ To ensure the standee automatically restarts if power drops:
 To lock an Android commercial standee or TV box into true hardware kiosk mode:
 1. Factory reset the Android device.
 2. At the "Welcome" setup screen, tap the screen blank space 6 times to open the QR Code provisioner.
-3. Scan your Android Enterprise Device Owner QR code, or provision via ADB:
+3. Install the signed release player, then provision via ADB:
    ```bash
-   adb shell dpm set-device-owner com.adscreen.player/.receiver.AdScreenDeviceAdminReceiver
+   adb install -r apps/web/public/downloads/releases/adscreen-player-v1.3.5.apk
+   adb shell dpm set-device-owner com.adscreen.player/com.adscreen.player.receivers.KioskDeviceAdminReceiver
    ```
 4. In Device Owner mode, the AdScreen Player calls `ActivityManager.startLockTask()`, which:
    - Permanently hides and blocks the Android Navigation Bar (Back, Home, Recent Apps).

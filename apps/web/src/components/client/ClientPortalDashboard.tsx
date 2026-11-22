@@ -931,6 +931,30 @@ export function ClientPortalDashboard({
                       </div>
                     </div>
 
+                    <div className="mt-3 rounded-xl border border-neutral-800 bg-neutral-950/60 p-2">
+                      <div className="mb-1.5 text-[9px] font-bold uppercase tracking-wider text-neutral-500">
+                        Last Screen Preview
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {screen.snapshot_url ? (
+                          // Signed URL points at the private Supabase bucket.
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={screen.snapshot_url}
+                            alt={`Last screen preview for ${screen.name}`}
+                            className="h-14 w-24 rounded border border-neutral-700 bg-black object-cover"
+                          />
+                        ) : (
+                          <div className="h-14 w-24 rounded border border-dashed border-neutral-700 bg-black" />
+                        )}
+                        <span className="text-[10px] leading-tight text-neutral-500">
+                          {screen.snapshot_captured_at
+                            ? new Date(screen.snapshot_captured_at).toLocaleString()
+                            : "Awaiting first snapshot"}
+                        </span>
+                      </div>
+                    </div>
+
                     <div className="mt-3">
                       <span
                         className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold border ${

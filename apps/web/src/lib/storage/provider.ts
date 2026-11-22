@@ -32,6 +32,7 @@ export interface StorageUploadResult {
 export interface StorageProvider {
   readonly name: StorageProviderName;
   createSignedUploadUrl(orgId: string, filename: string): Promise<StorageUploadResult>;
+  uploadBytes(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
   getSignedDownloadUrl(path: string, expiresInSeconds?: number): Promise<string>;
   getPublicDownloadUrl(path: string): string | null;
   deleteFile(path: string): Promise<void>;
@@ -111,6 +112,23 @@ export class SupabaseStorageProvider implements StorageProvider {
     };
   }
 
+  async uploadBytes(path: string, bytes: Uint8Array, contentType: string): Promise<void> {
+    const supabase = createAdminClient();
+    const buffer = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(buffer).set(bytes);
+    const { error } = await supabase.storage
+      .from(this.bucketName)
+      .upload(
+        path,
+        new Blob([buffer], { type: contentType }),
+        { contentType, upsert: true, cacheControl: "300" }
+      );
+
+    if (error) {
+      throw new Error(`Failed to upload snapshot: ${error.message}`);
+    }
+  }
+
   async getSignedDownloadUrl(path: string, expiresInSeconds: number = 3600): Promise<string> {
     const supabase = createAdminClient();
     const { data, error } = await supabase.storage
@@ -125,14 +143,11 @@ export class SupabaseStorageProvider implements StorageProvider {
   }
 
   /**
-   * Returns a stable, non-expiring HTTPS URL for the public media bucket.
-   * Android players persist media URLs with their cached manifest, so a URL
-   * that never expires is preferable to a short-lived signed link.
+   * The Supabase media bucket is private. There is deliberately no public
+   * object URL; callers must use getSignedDownloadUrl() instead.
    */
-  getPublicDownloadUrl(path: string): string | null {
-    const baseUrl = env("NEXT_PUBLIC_SUPABASE_URL").replace(/\/+$/, "");
-    if (!baseUrl || !path) return null;
-    return `${baseUrl}/storage/v1/object/public/${this.bucketName}/${encodeS3Path(path)}`;
+  getPublicDownloadUrl(_path: string): string | null {
+    return null;
   }
 
   async deleteFile(path: string): Promise<void> {
@@ -237,6 +252,17 @@ export class S3StorageProvider implements StorageProvider {
     };
   }
 
+  async uploadBytes(path: string, bytes: Uint8Array, contentType: string): Promise<void> {
+    const response = await fetch(this.presign("PUT", path, 300), {
+      method: "PUT",
+      headers: { "Content-Type": contentType },
+      body: Buffer.from(bytes),
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to upload snapshot (HTTP ${response.status}).`);
+    }
+  }
+
   async getSignedDownloadUrl(path: string, expiresInSeconds: number = 3600): Promise<string> {
     // A configured public bucket URL never expires and is ideal for cached
     // manifests. Fall back to a presigned URL (7 days maximum) otherwise.
@@ -300,6 +326,8 @@ export const defaultStorageProvider: StorageProvider = {
   },
   createSignedUploadUrl: (orgId, filename) =>
     getStorageProvider().createSignedUploadUrl(orgId, filename),
+  uploadBytes: (path, bytes, contentType) =>
+    getStorageProvider().uploadBytes(path, bytes, contentType),
   getSignedDownloadUrl: (path, expiresInSeconds) =>
     getStorageProvider().getSignedDownloadUrl(path, expiresInSeconds),
   getPublicDownloadUrl: (path) => getStorageProvider().getPublicDownloadUrl(path),

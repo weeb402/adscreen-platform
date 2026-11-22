@@ -1,7 +1,6 @@
 package com.adscreen.player.ui.pairing
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -11,13 +10,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,9 +30,6 @@ fun PairingScreen(
     var pairingCode by remember { mutableStateOf("") }
     var serverUrl by remember { mutableStateOf(initialServerUrl) }
     var showAdvanced by remember { mutableStateOf(false) }
-    var showOverridePin by remember { mutableStateOf(false) }
-    var overridePin by remember { mutableStateOf("") }
-    var overridePinError by remember { mutableStateOf<String?>(null) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -48,21 +42,9 @@ fun PairingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // App Working Title. Long-press still opens the technician PIN
-            // dialog for locked-down deployments.
+            // App Working Title.
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.pointerInput(Unit) {
-                    detectTapGestures(
-                        onLongPress = {
-                            if (BuildConfig.SERVER_OVERRIDE_PIN.isNotBlank()) {
-                                overridePin = ""
-                                overridePinError = null
-                                showOverridePin = true
-                            }
-                        }
-                    )
-                }
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = BuildConfig.APP_NAME,
@@ -190,8 +172,7 @@ fun PairingScreen(
 
                     // Public download builds need a discoverable way to point
                     // the player at a custom deployment domain. The server URL
-                    // is not a secret, so the control is visible; the long-press
-                    // PIN flow above remains available for locked-down devices.
+                    // is not a secret, so the control stays visible.
                     TextButton(
                         onClick = { showAdvanced = !showAdvanced },
                         modifier = Modifier.padding(top = 4.dp)
@@ -231,80 +212,5 @@ fun PairingScreen(
                 }
             }
         }
-    }
-
-    if (showOverridePin) {
-        AlertDialog(
-            onDismissRequest = {
-                showOverridePin = false
-                overridePin = ""
-                overridePinError = null
-            },
-            title = { Text("Technician PIN") },
-            text = {
-                Column {
-                    Text(
-                        "Enter the technician PIN to change the server URL.",
-                        fontSize = 12.sp,
-                        color = Color(0xFF94A3B8),
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                    OutlinedTextField(
-                        value = overridePin,
-                        onValueChange = {
-                            overridePin = it.filter(Char::isDigit).take(12)
-                            overridePinError = null
-                        },
-                        singleLine = true,
-                        label = { Text("PIN") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.NumberPassword,
-                            imeAction = ImeAction.Done
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF6366F1),
-                            unfocusedBorderColor = Color(0xFF334155)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (overridePinError != null) {
-                        Text(
-                            text = overridePinError!!,
-                            color = Color(0xFFF87171),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (overridePin == BuildConfig.SERVER_OVERRIDE_PIN) {
-                            showAdvanced = true
-                            showOverridePin = false
-                            overridePin = ""
-                            overridePinError = null
-                        } else {
-                            overridePinError = "Incorrect PIN"
-                        }
-                    }
-                ) {
-                    Text("Unlock")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showOverridePin = false
-                        overridePin = ""
-                        overridePinError = null
-                    }
-                ) {
-                    Text("Cancel")
-                }
-            }
-        )
     }
 }
