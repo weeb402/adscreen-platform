@@ -6,6 +6,8 @@ export type PlanStatus = "active" | "trialing" | "past_due" | "suspended";
 
 export type DeviceState = "unpaired" | "idle" | "playing" | "paused" | "offline";
 
+export type DeviceOrientation = "portrait" | "reverse_portrait" | "landscape";
+
 export interface ClientOrganization {
   id: string;
   name: string;
@@ -36,6 +38,8 @@ export interface StandeeDevice {
   paused: boolean;
   kiosk_active: boolean;
   kiosk_desired: boolean;
+  orientation: DeviceOrientation;
+  is_muted: boolean;
   last_seen_at?: string | null;
   last_heartbeat_at?: string | null;
   app_version?: string;

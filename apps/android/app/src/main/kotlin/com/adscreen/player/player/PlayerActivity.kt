@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -125,6 +126,9 @@ private const val TAG = "PlayerActivity"
 // execution/scheduling call sites are commented out with OTA_DISABLED_FOR_VERSION_TESTING.
 private val SILENT_SYNC_BACKOFF_MS = longArrayOf(10_000L, 20_000L, 30_000L)
 private const val SNAPSHOT_INTERVAL_MS = 15L * 60L * 1000L
+private const val FREEZE_WATCHDOG_SAMPLE_MS = 10_000L
+private const val FREEZE_PROGRESS_MS = 500L
+private const val FREEZE_STALL_MS = 15_000L
 
 private fun calculateInSampleSize(
     options: BitmapFactory.Options,
@@ -285,6 +289,8 @@ class PlayerActivity : ComponentActivity() {
         val renderersFactory = DefaultRenderersFactory(applicationContext)
             .setEnableDecoderFallback(true)
         sharedExoPlayer = ExoPlayer.Builder(applicationContext, renderersFactory).build()
+        sharedExoPlayer.volume = 0f
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         acquirePlaybackWifiLock()
 
         Log.i(TAG, "OTA auto-update is commented out for manual version testing")
@@ -543,6 +549,26 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Applies the tenant's remote orientation and mute settings. Called both
+     * from the cached offline-first manifest and from every successful sync so
+     * an unplugged board never boots into the wrong rotation or blares audio.
+     */
+    private fun applyDisplaySettings(manifest: ManifestResponse) {
+        val requested = when (manifest.orientation.trim().lowercase()) {
+            "reverse_portrait" -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            // Legacy "auto" and unknown values default to portrait.
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        if (requestedOrientation != requested) {
+            requestedOrientation = requested
+        }
+        if (::sharedExoPlayer.isInitialized) {
+            sharedExoPlayer.volume = if (manifest.isMuted) 0f else 1f
+        }
+    }
+
     private fun handlePairing(serverUrl: String, pairingCode: String) {
         lifecycleScope.launch {
             isPairingLoading.value = true
@@ -589,6 +615,7 @@ class PlayerActivity : ComponentActivity() {
                 activePlaylist.addAll(playableItems(manifest))
                 isPausedState.value = manifest.paused
                 updateTickerFromManifest(manifest)
+                applyDisplaySettings(manifest)
                 // Protect only the cached playlist assets, evict everything else.
                 cacheManager.evictLru(activeCacheNames(manifest), ANDROID_MEDIA_CACHE_LIMIT_BYTES)
                 Log.i(TAG, "Offline-first cold boot: ${activePlaylist.size} cached item(s) ready before network sync")
@@ -1465,6 +1492,7 @@ class PlayerActivity : ComponentActivity() {
                         applySyncAlignment(manifest, playable)
                         isPausedState.value = manifest.paused
                         updateTickerFromManifest(manifest)
+                        applyDisplaySettings(manifest)
                         manifestStatus.value = when {
                             manifest.items.isEmpty() -> "Server reports no ads assigned yet"
                             playable.isEmpty() && failedDownloads > 0 ->
@@ -1831,14 +1859,15 @@ fun PlayerItemView(
     val coroutineScope = rememberCoroutineScope()
     val impressionSession = remember(item.id, offsetMs) { telemetryTracker.beginImpression(item) }
     val impressionCompleted = remember(impressionSession) { AtomicBoolean(false) }
+    val freezeRecovered = remember(item.id, offsetMs) { AtomicBoolean(false) }
 
-    fun finishImpression() {
+    fun finishImpression(actualDurationMs: Long = remainingSlotMs) {
         if (!impressionCompleted.compareAndSet(false, true)) return
         coroutineScope.launch(Dispatchers.IO) {
             telemetryTracker.completeImpression(
                 session = impressionSession,
                 item = item,
-                durationMs = remainingSlotMs,
+                durationMs = actualDurationMs,
                 deviceOnlineDuringPlay = telemetryTracker.isDeviceOnline()
             )
         }
@@ -1918,6 +1947,46 @@ fun PlayerItemView(
                     if (!isPaused) {
                         delay(remainingSlotMs)
                         finishImpression()
+                    }
+                }
+
+                // Cheap decoder-freeze watchdog. We sample every 10 seconds and
+                // only act after STATE_READY + playWhenReady have produced less
+                // than 500ms of position movement for 15 seconds. A stalled
+                // decoder is skipped instead of hanging on a frozen frame.
+                LaunchedEffect(item.id, cachedFile.absolutePath) {
+                    var lastPositionMs = exoPlayer.currentPosition
+                    var lastProgressAtMs = SystemClock.elapsedRealtime()
+                    val observationStartedAtMs = lastProgressAtMs
+                    while (isActive && !freezeRecovered.get()) {
+                        delay(FREEZE_WATCHDOG_SAMPLE_MS)
+                        if (exoPlayer.playbackState != Player.STATE_READY || !exoPlayer.playWhenReady) {
+                            // Buffering or pause is legitimate; do not count it
+                            // as a frozen decoder.
+                            lastPositionMs = exoPlayer.currentPosition
+                            lastProgressAtMs = SystemClock.elapsedRealtime()
+                            continue
+                        }
+
+                        val positionMs = exoPlayer.currentPosition
+                        val nowMs = SystemClock.elapsedRealtime()
+                        val looped = positionMs < lastPositionMs
+                        if (looped || positionMs >= lastPositionMs + FREEZE_PROGRESS_MS) {
+                            lastPositionMs = positionMs
+                            lastProgressAtMs = nowMs
+                        } else if (nowMs - lastProgressAtMs >= FREEZE_STALL_MS) {
+                            val playedMs = minOf(remainingSlotMs, nowMs - observationStartedAtMs)
+                            if (freezeRecovered.compareAndSet(false, true)) {
+                                Log.w(
+                                    TAG,
+                                    "Decoder freeze detected on ${item.mediaId}: " +
+                                        "position stuck at ${positionMs}ms; skipping to next item"
+                                )
+                                exoPlayer.stop()
+                                finishImpression(playedMs.coerceAtLeast(0L))
+                            }
+                            break
+                        }
                     }
                 }
 

@@ -12,6 +12,7 @@ import crypto from "node:crypto";
 import {
   ClientOrganization,
   StandeeDevice,
+  DeviceOrientation,
   MediaItem,
   AuditEvent,
   ClientStatus,
@@ -25,6 +26,13 @@ function lastHeartbeatAt(device: {
   last_seen_at?: string | null;
 }) {
   return device.last_heartbeat_at || device.last_seen_at || null;
+}
+
+export function normalizeDeviceOrientation(value?: string | null): DeviceOrientation {
+  if (value === "reverse_portrait" || value === "landscape" || value === "portrait") {
+    return value;
+  }
+  return "portrait";
 }
 
 /** Private-bucket snapshots are exposed only as short-lived signed URLs. */
@@ -182,7 +190,7 @@ export async function getAdminAllScreensList(): Promise<StandeeDevice[]> {
   const [{ data: rawDevices }, { data: orgs }] = await Promise.all([
     admin
       .from("devices")
-      .select("id, org_id, name, os, status, orientation, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at")
+      .select("id, org_id, name, os, status, orientation, is_muted, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at")
       .order("created_at", { ascending: false }),
     admin.from("organizations").select("id, name"),
   ]);
@@ -220,6 +228,8 @@ export async function getAdminAllScreensList(): Promise<StandeeDevice[]> {
       paused: d.paused,
       kiosk_active: d.kiosk_active,
       kiosk_desired: d.kiosk_desired,
+      orientation: normalizeDeviceOrientation(d.orientation),
+      is_muted: d.is_muted !== false,
       last_seen_at: d.last_seen_at,
       last_heartbeat_at: d.last_heartbeat_at,
       app_version: d.app_version || "1.0.0",
@@ -309,7 +319,7 @@ export async function getClientPortalData(userId: string) {
   // Fetch screens strictly scoped to this org
   const { data: rawDevices } = await admin
     .from("devices")
-    .select("id, org_id, name, os, status, orientation, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at")
+    .select("id, org_id, name, os, status, orientation, is_muted, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at")
     .eq("org_id", orgId)
     .order("created_at", { ascending: false });
 
@@ -342,6 +352,8 @@ export async function getClientPortalData(userId: string) {
       paused: d.paused,
       kiosk_active: d.kiosk_active,
       kiosk_desired: d.kiosk_desired,
+      orientation: normalizeDeviceOrientation(d.orientation),
+      is_muted: d.is_muted !== false,
       last_seen_at: d.last_seen_at,
       last_heartbeat_at: d.last_heartbeat_at,
       app_version: d.app_version || "1.0.0",

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 7.0/7.1 (API 24/25) does not include the newer Let's Encrypt ISRG
+  Root X1 / DigiCert roots in every device ROM. Trust system CAs plus the two
+  bundled public roots below so Vercel and Cloudflare R2 TLS never fails on
+  older showroom boards. User-installed CAs are intentionally NOT trusted.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/isrg_root_x1" />
+            <certificates src="@raw/digicert_global_root" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -10,6 +10,7 @@ import {
   generatePairingCodeAction,
   getClientScreenSummariesAction,
   savePerScreenAssignmentsAction,
+  updateClientDeviceDisplayAction,
   updateMediaDurationAction,
 } from "@/app/client/actions";
 import {
@@ -29,15 +30,23 @@ import {
   Pause,
   Play,
   Plus,
+  RotateCcw,
   ShieldAlert,
   Smartphone,
   Square,
   Trash2,
   Unlink,
   Upload,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
-import { ClientOrganization, MediaItem, StandeeDevice } from "@/lib/types/saas";
+import {
+  ClientOrganization,
+  DeviceOrientation,
+  MediaItem,
+  StandeeDevice,
+} from "@/lib/types/saas";
 import { ProofOfPlayCard } from "@/components/analytics/ProofOfPlayCard";
 import { TutorialVideoPlayer } from "@/components/TutorialVideoPlayer";
 import {
@@ -66,6 +75,18 @@ type AssignmentMode = "same" | "different";
 
 const EMPTY_SCREENS: StandeeDevice[] = [];
 const EMPTY_MEDIA: MediaItem[] = [];
+
+const ORIENTATION_LABELS: Record<DeviceOrientation, string> = {
+  portrait: "Portrait",
+  reverse_portrait: "Reverse Portrait",
+  landscape: "Landscape",
+};
+
+const NEXT_ORIENTATION: Record<DeviceOrientation, DeviceOrientation> = {
+  portrait: "reverse_portrait",
+  reverse_portrait: "landscape",
+  landscape: "portrait",
+};
 
 type ScreenSummary = {
   deviceId: string;
@@ -218,6 +239,8 @@ export function ClientPortalDashboard({
   const [perScreenMediaIds, setPerScreenMediaIds] = useState<Record<string, string[]>>({});
   const [summaries, setSummaries] = useState<Record<string, ScreenSummary>>({});
   const [savingScreenId, setSavingScreenId] = useState<string | null>(null);
+  const [displayBusyId, setDisplayBusyId] = useState<string | null>(null);
+  const [displayError, setDisplayError] = useState<string | null>(null);
 
   const [showPairModal, setShowPairModal] = useState(false);
   const [pairScreenName, setPairScreenName] = useState("");
@@ -335,6 +358,24 @@ export function ClientPortalDashboard({
     setSelectedScreenIds((prev) =>
       prev.includes(id) ? prev.filter((sId) => sId !== id) : [...prev, id]
     );
+  };
+
+  const updateDisplaySetting = async (
+    screen: StandeeDevice,
+    patch: { orientation?: DeviceOrientation; is_muted?: boolean }
+  ) => {
+    if (displayBusyId) return;
+    setDisplayBusyId(screen.id);
+    setDisplayError(null);
+    const result = await updateClientDeviceDisplayAction(screen.id, patch);
+    if ("error" in result && result.error) {
+      setDisplayError(result.error);
+    } else {
+      setScreens((prev) =>
+        prev.map((s) => (s.id === screen.id ? { ...s, ...patch } : s))
+      );
+    }
+    setDisplayBusyId(null);
   };
 
   const selectAllScreens = () => {
@@ -955,6 +996,54 @@ export function ClientPortalDashboard({
                       </div>
                     </div>
 
+                    <div
+                      className="mt-3 flex flex-wrap items-center gap-2"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        disabled={displayBusyId === screen.id}
+                        onClick={() =>
+                          void updateDisplaySetting(screen, {
+                            orientation:
+                              NEXT_ORIENTATION[screen.orientation ?? "portrait"],
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-full border border-neutral-700 bg-neutral-950/70 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-neutral-300 transition hover:border-blue-700 hover:text-blue-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                        title="Cycle screen orientation"
+                      >
+                        {displayBusyId === screen.id ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <RotateCcw className="w-3 h-3" />
+                        )}
+                        {ORIENTATION_LABELS[screen.orientation ?? "portrait"]}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={displayBusyId === screen.id}
+                        onClick={() =>
+                          void updateDisplaySetting(screen, {
+                            is_muted: !(screen.is_muted ?? true),
+                          })
+                        }
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
+                          screen.is_muted ?? true
+                            ? "border-neutral-700 bg-neutral-950/70 text-neutral-400 hover:border-amber-700 hover:text-amber-300"
+                            : "border-emerald-700/60 bg-emerald-950/30 text-emerald-300 hover:border-emerald-500"
+                        }`}
+                        title={screen.is_muted ?? true ? "Unmute screen" : "Mute screen"}
+                      >
+                        {screen.is_muted ?? true ? (
+                          <VolumeX className="w-3 h-3" />
+                        ) : (
+                          <Volume2 className="w-3 h-3" />
+                        )}
+                        {screen.is_muted ?? true ? "Muted" : "Sound On"}
+                      </button>
+                    </div>
+
                     <div className="mt-3">
                       <span
                         className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
@@ -1007,6 +1096,9 @@ export function ClientPortalDashboard({
                 );
               })}
             </div>
+          )}
+          {displayError && (
+            <p className="mt-3 text-xs text-red-400">{displayError}</p>
           )}
         </section>
 

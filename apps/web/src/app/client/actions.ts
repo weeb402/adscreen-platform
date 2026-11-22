@@ -296,6 +296,100 @@ export async function controlClientPlaybackAction(
 }
 
 /**
+ * Client Action: update a screen's remote orientation/mute settings.
+ * A sync_now command is queued so the player applies it on its next command poll.
+ */
+export async function updateClientDeviceDisplayAction(
+  deviceId: string,
+  patch: {
+    orientation?: "portrait" | "reverse_portrait" | "landscape";
+    is_muted?: boolean;
+  }
+) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return { error: "Authentication required." };
+
+  const { data: member } = await supabase
+    .from("org_members")
+    .select("org_id")
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!member) return { error: "Organization not found." };
+
+  const account = await getOrganizationQuota(member.org_id);
+  if (account?.planStatus === "suspended") {
+    return { error: "Account suspended. Display controls are disabled." };
+  }
+
+  const update: Record<string, unknown> = {};
+  if (
+    patch.orientation === "portrait" ||
+    patch.orientation === "reverse_portrait" ||
+    patch.orientation === "landscape"
+  ) {
+    update.orientation = patch.orientation;
+  }
+  if (typeof patch.is_muted === "boolean") {
+    update.is_muted = patch.is_muted;
+  }
+  if (Object.keys(update).length === 0) {
+    return { error: "No display setting was provided." };
+  }
+
+  const admin = createAdminClient();
+  const { data: device } = await admin
+    .from("devices")
+    .select("id, name")
+    .eq("id", deviceId)
+    .eq("org_id", member.org_id)
+    .maybeSingle();
+
+  if (!device) return { error: "No valid screen found for your account." };
+
+  const nowIso = new Date().toISOString();
+  const [deviceResult, commandResult] = await Promise.all([
+    admin
+      .from("devices")
+      .update(update)
+      .eq("id", deviceId)
+      .eq("org_id", member.org_id),
+    admin.from("device_commands").insert({
+      org_id: member.org_id,
+      device_id: deviceId,
+      type: "sync_now",
+      payload: {
+        triggeredBy: "client_display_settings",
+        startedAt: nowIso,
+        ...update,
+      },
+      status: "pending",
+      created_by: user.id,
+    }),
+  ]);
+
+  if (deviceResult.error) return { error: deviceResult.error.message };
+  if (commandResult.error) return { error: commandResult.error.message };
+
+  await broadcastDeviceCommands([deviceId], "sync_now");
+
+  await logAuditEvent({
+    orgId: member.org_id,
+    actorEmail: user.email || "client",
+    action: "update_device_display",
+    entityType: "device",
+    metadata: { deviceId, deviceName: device.name, ...update },
+  });
+
+  revalidatePath("/client");
+  return { success: true };
+}
+
+/**
  * Save custom per-screen content assignments (Different Content mode).
  */
 export async function savePerScreenAssignmentsAction(assignments: DifferentAssignments) {
