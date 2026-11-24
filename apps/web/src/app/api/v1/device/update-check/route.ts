@@ -29,10 +29,13 @@ function noUpdate(platform: string, currentVersionCode: number) {
     update_available: false as const,
     platform,
     current_version_code: currentVersionCode,
+    release: null,
   };
 }
 
 function publishedReleaseUpdate(platform: string, currentVersionCode: number) {
+  // TODO(RE-ENABLE-OTA-SERVER): Uncomment after multi-version APK testing is complete
+  /* OTA_SERVER_DISABLED_FOR_VERSION_TESTING
   const release = PUBLISHED_ANDROID_RELEASE;
   // Strict numeric gate: equal or older builds never receive an update.
   if (platform !== "android" || !(release.version_code > currentVersionCode)) {
@@ -52,6 +55,8 @@ function publishedReleaseUpdate(platform: string, currentVersionCode: number) {
       published_at: release.published_at,
     },
   };
+  */
+  return noUpdate(platform, currentVersionCode);
 }
 
 async function checkForUpdate(platformInput: unknown, versionInput: unknown) {
@@ -80,6 +85,8 @@ async function checkForUpdate(platformInput: unknown, versionInput: unknown) {
     return publishedReleaseUpdate(platform, currentVersionCode);
   }
 
+  // TODO(RE-ENABLE-OTA-SERVER): Uncomment after multi-version APK testing is complete
+  /* OTA_SERVER_DISABLED_FOR_VERSION_TESTING
   return {
     update_available: true as const,
     platform,
@@ -94,6 +101,8 @@ async function checkForUpdate(platformInput: unknown, versionInput: unknown) {
       published_at: release.created_at,
     },
   };
+  */
+  return noUpdate(platform, currentVersionCode);
 }
 
 export async function POST(request: NextRequest) {

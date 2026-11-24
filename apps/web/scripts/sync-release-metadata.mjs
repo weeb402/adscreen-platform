@@ -99,6 +99,8 @@ const releases = ANDROID_RELEASES.map((release) => ({
 
 const manifest = {
   releasedAt,
+  // TODO(RE-ENABLE-OTA-SERVER): Uncomment after multi-version APK testing is complete
+  /* OTA_SERVER_DISABLED_FOR_VERSION_TESTING
   versionCode: latest.versionCode,
   version: latest.version,
   android: {
@@ -108,6 +110,21 @@ const manifest = {
     fileName: "adscreen-player-latest.apk",
     minOs: existing.android?.minOs ?? "Android 7.0+",
   },
+  */
+  // Global server-side OTA pause. The full historical `releases` array below
+  // is preserved for manual downloads of every archived APK version.
+  versionCode: 0,
+  version: "0.0.0-disabled",
+  android: {
+    sizeBytes: 0,
+    sha256: "",
+    downloadUrl: "",
+    fileName: "adscreen-player-latest.apk",
+    minOs: existing.android?.minOs ?? "Android 7.0+",
+  },
+  ota_dispatch_disabled: true,
+  update_available: false,
+  release: null,
   releases,
   windows: existing.windows ?? {},
 };
