@@ -13,9 +13,11 @@ export async function GET(request: NextRequest) {
   const { device } = auth;
   const supabase = createAdminClient();
 
+  // Deliberately select no salt/hash. PIN verification happens server-side at
+  // /api/v1/device/pin/verify; revealing KDF material enables offline attacks.
   const { data: policy, error } = await supabase
     .from("device_pin_policies")
-    .select("version, kdf, kdf_params, salt, pin_hash, max_attempts, updated_at")
+    .select("version, kdf, kdf_params, max_attempts, updated_at")
     .eq("device_id", device.id)
     .maybeSingle();
 
@@ -30,29 +32,12 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  // Convert Postgres bytea to hex strings for the Android client.
-  let saltHex = "";
-  let pinHashHex = "";
-
-  if (typeof policy.salt === "string") {
-    saltHex = policy.salt.startsWith("\\x") ? policy.salt.slice(2) : policy.salt;
-  } else if (Buffer.isBuffer(policy.salt)) {
-    saltHex = (policy.salt as Buffer).toString("hex");
-  }
-
-  if (typeof policy.pin_hash === "string") {
-    pinHashHex = policy.pin_hash.startsWith("\\x") ? policy.pin_hash.slice(2) : policy.pin_hash;
-  } else if (Buffer.isBuffer(policy.pin_hash)) {
-    pinHashHex = (policy.pin_hash as Buffer).toString("hex");
-  }
-
   return NextResponse.json({
     version: policy.version,
     kdf: policy.kdf,
     kdf_params: policy.kdf_params,
-    salt_hex: saltHex,
-    pin_hash_hex: pinHashHex,
     max_attempts: policy.max_attempts,
     updated_at: policy.updated_at,
+    verify_endpoint: "/api/v1/device/pin/verify",
   });
 }

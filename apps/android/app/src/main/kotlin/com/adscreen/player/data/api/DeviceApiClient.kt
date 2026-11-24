@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -17,6 +18,13 @@ import java.util.concurrent.TimeUnit
  * rotated; the player must wipe local enrollment and re-enter pairing.
  */
 class DeviceUnpairedException(message: String = "Device is no longer paired") : Exception(message)
+
+/** Server rejected a PIN attempt; [code] distinguishes invalid PIN from lockout. */
+class PinVerificationException(
+    val code: String,
+    message: String,
+    val locked: Boolean = false
+) : Exception(message)
 
 class DeviceApiClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -260,14 +268,9 @@ class DeviceApiClient(
                         ImpressionsBatchResponse(acceptedEventIds = events.map { it.eventId })
                     )
                 } else {
-                    val parsed = json.decodeFromString<ImpressionsBatchResponse>(bodyStr)
-                    Result.success(
-                        if (parsed.acceptedEventIds.isEmpty() && parsed.received > 0) {
-                            parsed.copy(acceptedEventIds = events.map { it.eventId })
-                        } else {
-                            parsed
-                        }
-                    )
+                    // Never infer acceptance from `received`. Only IDs the server
+                    // explicitly accepted may be removed from the durable queue.
+                    Result.success(json.decodeFromString<ImpressionsBatchResponse>(bodyStr))
                 }
             } else {
                 Result.failure(Exception("Impressions post failed (${response.code}): $bodyStr"))
@@ -338,6 +341,51 @@ class DeviceApiClient(
                 Result.success(json.decodeFromString<PinPolicyResponse>(bodyStr))
             } else {
                 Result.failure(Exception("PIN policy failed (${response.code}): $bodyStr"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Verifies the standard Exit PIN on the server. No KDF material is stored
+     * on the device and no hash/salt is ever returned by pin-policy.
+     */
+    suspend fun verifyPin(
+        serverUrl: String,
+        deviceId: String,
+        deviceSecret: String,
+        pin: String
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val reqBody = json.encodeToString(PinVerifyRequest(pin)).toRequestBody(jsonMediaType)
+            val request = Request.Builder()
+                .url("${serverUrl.trimEnd('/')}/api/v1/device/pin/verify")
+                .header("Authorization", "Bearer $deviceSecret")
+                .header("X-Device-Id", deviceId)
+                .post(reqBody)
+                .build()
+
+            val response = client.newCall(request).execute()
+            val bodyStr = response.body?.string() ?: ""
+
+            if (response.code == 401) {
+                throw DeviceUnpairedException("PIN verification rejected this device credential")
+            }
+
+            if (response.isSuccessful) {
+                val parsed = json.decodeFromString<PinVerifyResponse>(bodyStr)
+                Result.success(parsed.valid)
+            } else {
+                val error = runCatching {
+                    json.parseToJsonElement(bodyStr).jsonObject["error"]?.jsonObject
+                }.getOrNull()
+                throw PinVerificationException(
+                    code = error?.get("code")?.toString()?.trim('"') ?: "PIN_VERIFY_FAILED",
+                    message = error?.get("message")?.toString()?.trim('"')
+                        ?: "PIN verification failed (${response.code})",
+                    locked = response.code == 429
+                )
             }
         } catch (e: Exception) {
             Result.failure(e)

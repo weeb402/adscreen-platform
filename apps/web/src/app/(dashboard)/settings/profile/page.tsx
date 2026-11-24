@@ -50,7 +50,7 @@ export default async function ProfileSettingsPage() {
             <input
               type="text"
               readOnly
-              value={(user?.user_metadata?.role as string) || "operator"}
+              value={(user?.app_metadata?.role as string) || "client"}
               className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-500 uppercase font-mono cursor-not-allowed"
             />
           </div>

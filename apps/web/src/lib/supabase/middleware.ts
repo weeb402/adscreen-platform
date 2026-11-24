@@ -32,11 +32,9 @@ export async function updateSession(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
 
-  const isSuperAdmin =
-    user?.user_metadata?.role === "super_admin" ||
-    user?.user_metadata?.role === "admin";
-
-  const isClient = user?.user_metadata?.role === "client";
+  const appRole =
+    typeof user?.app_metadata?.role === "string" ? user.app_metadata.role : null;
+  const isSuperAdmin = appRole === "super_admin" || appRole === "admin";
 
   // 1. Guard /api/admin/* endpoints
   if (pathname.startsWith("/api/admin")) {

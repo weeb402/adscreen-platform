@@ -1,7 +1,18 @@
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import {
+  getAccountStatus,
+  getPlatformRole,
+  isPlatformAdminUser,
+  type PlatformRole,
+} from "./platform-role";
 
-export type PlatformRole = "super_admin" | "admin" | "client" | string;
+export {
+  getAccountStatus,
+  getPlatformRole,
+  isPlatformAdminUser,
+  type PlatformRole,
+} from "./platform-role";
 export type OrgRole = "owner" | "admin" | "editor" | "viewer";
 
 export type GuardSuccess = {
@@ -21,30 +32,7 @@ export type GuardFailure = {
 
 export type GuardResult = GuardSuccess | GuardFailure;
 
-const PLATFORM_ADMIN_ROLES = new Set(["super_admin", "admin"]);
 const ORG_ROLES = new Set<OrgRole>(["owner", "admin", "editor", "viewer"]);
-
-/**
- * Server-controlled role first (app_metadata), then the legacy user_metadata
- * role used by the current admin provisioning flow.
- */
-export function getPlatformRole(
-  user: Pick<User, "app_metadata" | "user_metadata"> | null | undefined
-): PlatformRole | null {
-  if (!user) return null;
-  const appRole = user.app_metadata?.role;
-  if (typeof appRole === "string" && appRole) return appRole;
-  const metaRole = user.user_metadata?.role;
-  if (typeof metaRole === "string" && metaRole) return metaRole;
-  return null;
-}
-
-export function isPlatformAdminUser(
-  user: Pick<User, "app_metadata" | "user_metadata"> | null | undefined
-): boolean {
-  const role = getPlatformRole(user);
-  return role !== null && PLATFORM_ADMIN_ROLES.has(role);
-}
 
 export function normalizeOrgRole(role: unknown): OrgRole | null {
   return typeof role === "string" && ORG_ROLES.has(role as OrgRole)

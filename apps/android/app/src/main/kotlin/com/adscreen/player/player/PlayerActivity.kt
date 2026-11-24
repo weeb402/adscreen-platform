@@ -78,6 +78,7 @@ import com.adscreen.player.core.update.UpdateWorker
 import com.adscreen.player.core.util.nowIso8601
 import com.adscreen.player.data.api.DeviceApiClient
 import com.adscreen.player.data.api.DeviceUnpairedException
+import com.adscreen.player.data.api.PinVerificationException
 import com.adscreen.player.data.cache.AssetCacheManager
 import com.adscreen.player.data.cache.MediaCacheManager
 import com.adscreen.player.data.db.LocalDatabase
@@ -221,6 +222,8 @@ class PlayerActivity : ComponentActivity() {
     @Volatile
     private var technicianOverride = false
     private var downloadRetryJob: Job? = null
+    private var idleRetryJob: Job? = null
+    private var heartbeatJob: Job? = null
 
     // Sync alignment state (v1.2.2)
     private var serverClockOffsetMs: Long = 0L
@@ -306,6 +309,7 @@ class PlayerActivity : ComponentActivity() {
         telemetryTracker = PlaybackTelemetryTracker(
             context = applicationContext,
             apiClient = apiClient,
+            localDb = localDb,
             credentials = {
                 val deviceId = keyStoreManager.getDeviceId()
                 val secret = keyStoreManager.getDeviceSecret()
@@ -533,6 +537,15 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun acquirePlaybackWifiLock() {
         try {
+            // onResume can fire repeatedly; never stack a second lock.
+            wifiLock?.let { existing ->
+                try {
+                    if (existing.isHeld) existing.release()
+                } catch (_: Exception) {
+                }
+            }
+            wifiLock = null
+
             val manager = getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
             val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 WifiManager.WIFI_MODE_FULL_LOW_LATENCY
@@ -578,33 +591,64 @@ class PlayerActivity : ComponentActivity() {
             val result = apiClient.claim(serverUrl, pairingCode, BuildConfig.VERSION_NAME)
             isPairingLoading.value = false
 
-            result.onSuccess { resp ->
-                keyStoreManager.saveEnrollment(
-                    deviceId = resp.deviceId,
-                    orgId = resp.orgId,
-                    deviceSecret = resp.deviceSecret,
-                    recoveryKey = resp.recoveryKey,
-                    serverUrl = serverUrl
-                )
-                isEnrolledState.value = true
-                unpairedHandled = false
-                pairingError.value = null
+            val resp = result.getOrNull()
+            if (resp == null) {
+                pairingError.value = result.exceptionOrNull()?.message ?: "Failed to pair device"
+                return@launch
+            }
 
-                // Start playback and telemetry
-                startPlaybackPipeline()
+            // A new enrollment must never inherit telemetry from the old tenant.
+            withContext(Dispatchers.IO) {
+                telemetryTracker.clearTelemetryQueues()
+            }
+            pinVerifier.clear()
+            stopBackgroundLoops()
 
-                // Auto-enter kiosk if desired
-                if (resp.kioskDesired && !technicianOverride) {
-                    kioskManager.enterKiosk(this@PlayerActivity)
-                    isKioskActiveState.value = kioskManager.isKioskActive()
-                }
-            }.onFailure { err ->
-                pairingError.value = err.message ?: "Failed to pair device"
+            keyStoreManager.saveEnrollment(
+                deviceId = resp.deviceId,
+                orgId = resp.orgId,
+                deviceSecret = resp.deviceSecret,
+                recoveryKey = resp.recoveryKey,
+                serverUrl = serverUrl
+            )
+            isEnrolledState.value = true
+            unpairedHandled = false
+            pairingError.value = null
+
+            // Start playback and telemetry
+            startPlaybackPipeline()
+
+            // Auto-enter kiosk if desired
+            if (resp.kioskDesired && !technicianOverride) {
+                kioskManager.enterKiosk(this@PlayerActivity)
+                isKioskActiveState.value = kioskManager.isKioskActive()
             }
         }
     }
 
+    /**
+     * Cancels every background producer before an enrollment change. Without
+     * this, re-pairing leaves two idle/heartbeat loops writing to the new tenant.
+     */
+    private fun stopBackgroundLoops() {
+        idleRetryJob?.cancel()
+        idleRetryJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        silentRetryJob?.cancel()
+        silentRetryJob = null
+        downloadRetryJob?.cancel()
+        downloadRetryJob = null
+        snapshotJob?.cancel()
+        snapshotJob = null
+        updateCheckJob?.cancel()
+        updateCheckJob = null
+    }
+
     private fun startPlaybackPipeline() {
+        stopBackgroundLoops()
+        telemetryTracker.start(lifecycleScope)
+
         // 1. OFFLINE-FIRST COLD BOOT: publish the cached playlist before any
         // network call or heartbeat is awaited so morning power-ons play ads
         // immediately while the shop router is still booting.
@@ -796,7 +840,8 @@ class PlayerActivity : ComponentActivity() {
      * uncached manifest fetch until at least one playable ad exists.
      */
     private fun startIdleContentRetryLoop() {
-        lifecycleScope.launch(Dispatchers.IO) {
+        if (idleRetryJob?.isActive == true) return
+        idleRetryJob = lifecycleScope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(IDLE_CONTENT_RETRY_MS)
                 val hasTransferError = transferStatus.value?.errorMessage != null
@@ -1110,19 +1155,20 @@ class PlayerActivity : ComponentActivity() {
             val deviceOwner = SilentApkInstaller.isDeviceOwner(this)
             if (silentIfDeviceOwner && deviceOwner) {
                 if (silentUpdateInProgress.getAndSet(true)) return
-                val apkFile = appUpdateManager.download(update) { }
-                if (apkFile == null) {
-                    silentUpdateInProgress.set(false)
-                    return
-                }
-                val started = SilentApkInstaller.installSilently(this, apkFile)
-                if (!started) {
-                    silentUpdateInProgress.set(false)
-                    // Fallback to prompt path if silent session cannot be started
-                    withContext(Dispatchers.Main) {
-                        updateError.value = null
-                        availableUpdate.value = update
+                try {
+                    val apkFile = appUpdateManager.download(update) { } ?: return
+                    val started = SilentApkInstaller.installSilently(this, apkFile)
+                    if (!started) {
+                        // Fallback to prompt path if silent session cannot be started
+                        withContext(Dispatchers.Main) {
+                            updateError.value = null
+                            availableUpdate.value = update
+                        }
                     }
+                } finally {
+                    // A cancelled download or thrown installer error must never
+                    // leave silent updates permanently disabled.
+                    silentUpdateInProgress.set(false)
                 }
                 return
             }
@@ -1220,6 +1266,14 @@ class PlayerActivity : ComponentActivity() {
         unpairedHandled = true
 
         lifecycleScope.launch(Dispatchers.Main) {
+            // Stop producers and wipe queued telemetry before credentials are
+            // removed, so no previous-tenant play is uploaded after re-pairing.
+            stopBackgroundLoops()
+            withContext(Dispatchers.IO) {
+                telemetryTracker.clearTelemetryQueues()
+            }
+            pinVerifier.clear()
+
             keyStoreManager.clearCredentials()
             localDb.clearCachedManifest()
             activePlaylist.clear()
@@ -1334,7 +1388,8 @@ class PlayerActivity : ComponentActivity() {
             // Sync PIN policy
             val pinPolicyRes = apiClient.fetchPinPolicy(serverUrl, deviceId, secret)
             pinPolicyRes.onSuccess { policy ->
-                pinVerifier.savePolicy(policy.saltHex, policy.pinHashHex, policy.maxAttempts)
+                // policy contains no hash/salt; verification is server-side.
+                pinVerifier.savePolicy(policy.maxAttempts)
             }
 
             // Sync Manifest
@@ -1561,7 +1616,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun startHeartbeatLoop() {
-        lifecycleScope.launch(Dispatchers.IO) {
+        if (heartbeatJob?.isActive == true) return
+        heartbeatJob = lifecycleScope.launch(Dispatchers.IO) {
             while (isActive) {
                 try {
                     val serverUrl = keyStoreManager.getServerUrl()
@@ -1738,18 +1794,9 @@ class PlayerActivity : ComponentActivity() {
     private fun advanceNextItem() {
         if (activePlaylist.isEmpty()) return
 
-        val prevItem = activePlaylist.getOrNull(currentItemIndex.intValue)
-        if (prevItem != null) {
-            // Record playback log
-            localDb.enqueuePlaybackLog(
-                mediaId = prevItem.mediaId,
-                campaignId = null,
-                playlistId = null,
-                startedAt = nowIso8601(),
-                durationMs = prevItem.durationMs,
-                completed = true
-            )
-        }
+        // Playback is recorded once by PlaybackTelemetryTracker.completeImpression().
+        // The legacy playback_queue write was removed because it double-counted
+        // every verified impression.
 
         // Synced groups re-derive their position from the shared server clock at
         // every transition. Correct only when the index moved or drift exceeds
@@ -1782,14 +1829,62 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun handlePinSubmit(pin: String) {
-        // Only the per-device Exit PIN synced from the server is accepted here.
-        if (pinVerifier.verifyPin(pin)) {
-            showPinDialog.value = false
-            pinError.value = null
-            kioskManager.exitKiosk(this)
-            isKioskActiveState.value = kioskManager.isKioskActive()
-        } else {
-            pinError.value = "Invalid PIN"
+        if (pinVerifier.isLockedOut()) {
+            pinError.value =
+                "Too many failed attempts. Try again in ${pinVerifier.getRemainingLockoutSeconds()}s."
+            return
+        }
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            val serverUrl = keyStoreManager.getServerUrl()
+            val deviceId = keyStoreManager.getDeviceId()
+            val secret = keyStoreManager.getDeviceSecret()
+            if (serverUrl.isNullOrBlank() || deviceId.isNullOrBlank() || secret.isNullOrBlank()) {
+                withContext(Dispatchers.Main) {
+                    pinError.value = "Device is not enrolled. Pair this screen first."
+                }
+                return@launch
+            }
+
+            val result = apiClient.verifyPin(serverUrl, deviceId, secret, pin)
+            val failure = result.exceptionOrNull()
+
+            when {
+                failure is DeviceUnpairedException -> handleUnpaired()
+
+                failure is PinVerificationException -> {
+                    if (failure.locked) {
+                        pinVerifier.recordFailure()
+                    }
+                    withContext(Dispatchers.Main) {
+                        pinError.value = failure.message
+                    }
+                }
+
+                failure != null -> {
+                    // Network/server failure is not a wrong PIN; do not burn attempts.
+                    withContext(Dispatchers.Main) {
+                        pinError.value = "Could not verify PIN. Check the connection and retry."
+                    }
+                }
+
+                result.getOrDefault(false) -> {
+                    pinVerifier.recordSuccess()
+                    withContext(Dispatchers.Main) {
+                        showPinDialog.value = false
+                        pinError.value = null
+                        kioskManager.exitKiosk(this@PlayerActivity)
+                        isKioskActiveState.value = kioskManager.isKioskActive()
+                    }
+                }
+
+                else -> {
+                    pinVerifier.recordFailure()
+                    withContext(Dispatchers.Main) {
+                        pinError.value = "Invalid PIN"
+                    }
+                }
+            }
         }
     }
 
@@ -1833,6 +1928,8 @@ class PlayerActivity : ComponentActivity() {
                 telemetryTracker.stop()
             }
             downloadRetryJob?.cancel()
+            idleRetryJob?.cancel()
+            heartbeatJob?.cancel()
             silentRetryJob?.cancel()
             snapshotJob?.cancel()
             wifiLock?.let { lock ->

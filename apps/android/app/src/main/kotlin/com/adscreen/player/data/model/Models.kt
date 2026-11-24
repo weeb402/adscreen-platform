@@ -178,9 +178,19 @@ data class EventsBatchRequest(
 data class PinPolicyResponse(
     @SerialName("version") val version: Int = 1,
     @SerialName("kdf") val kdf: String = "PBKDF2WithHmacSHA256",
-    @SerialName("salt_hex") val saltHex: String,
-    @SerialName("pin_hash_hex") val pinHashHex: String,
-    @SerialName("max_attempts") val maxAttempts: Int = 5
+    @SerialName("kdf_params") val kdfParams: Map<String, Int>? = null,
+    @SerialName("max_attempts") val maxAttempts: Int = 5,
+    @SerialName("verify_endpoint") val verifyEndpoint: String = "/api/v1/device/pin/verify"
+)
+
+@Serializable
+data class PinVerifyRequest(
+    @SerialName("pin") val pin: String
+)
+
+@Serializable
+data class PinVerifyResponse(
+    @SerialName("valid") val valid: Boolean = false
 )
 
 @Serializable
@@ -225,5 +235,6 @@ data class ImpressionsBatchRequest(
 data class ImpressionsBatchResponse(
     @SerialName("accepted_event_ids") val acceptedEventIds: List<String> = emptyList(),
     @SerialName("duplicate_event_ids") val duplicateEventIds: List<String> = emptyList(),
+    @SerialName("rejected_event_ids") val rejectedEventIds: List<String> = emptyList(),
     @SerialName("received") val received: Int = 0
 )

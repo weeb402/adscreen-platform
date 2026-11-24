@@ -24,9 +24,9 @@ export default async function ClientPage(props: {
     redirect("/login?portal=client");
   }
 
-  const isSuperAdmin =
-    user.user_metadata?.role === "super_admin" ||
-    user.user_metadata?.role === "admin";
+  const appRole =
+    typeof user.app_metadata?.role === "string" ? user.app_metadata.role : null;
+  const isSuperAdmin = appRole === "super_admin" || appRole === "admin";
 
   const data = await getClientPortalData(user.id);
 

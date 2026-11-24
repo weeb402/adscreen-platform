@@ -9,6 +9,7 @@ import android.os.SystemClock
 import com.adscreen.player.core.util.nowIso8601
 import com.adscreen.player.data.api.DeviceApiClient
 import com.adscreen.player.data.api.DeviceUnpairedException
+import com.adscreen.player.data.db.LocalDatabase
 import com.adscreen.player.data.model.ImpressionEvent
 import com.adscreen.player.data.model.ManifestItem
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -76,12 +78,15 @@ class ImpressionSession internal constructor(
 class PlaybackTelemetryTracker(
     context: Context,
     private val apiClient: DeviceApiClient,
+    private val localDb: LocalDatabase,
     private val credentials: suspend () -> TelemetryCredentials?,
     private val isOnline: () -> Boolean
 ) {
     private val appContext = context.applicationContext
     private val queueFile = File(appContext.filesDir, "pending_impressions.json")
     private val tempFile = File(appContext.filesDir, "pending_impressions.json.tmp")
+    private val rejectedFile = File(appContext.filesDir, "rejected_impressions.json")
+    private val rejectedTempFile = File(appContext.filesDir, "rejected_impressions.json.tmp")
     private val json = Json { ignoreUnknownKeys = true }
 
     private val stateMutex = Mutex()
@@ -127,6 +132,60 @@ class PlaybackTelemetryTracker(
         } catch (_: Exception) {
             // In-memory state remains authoritative; the next write retries.
         }
+    }
+
+    private fun loadRejected(): List<ImpressionEvent> {
+        if (!rejectedFile.exists()) return emptyList()
+        return try {
+            json.decodeFromString<List<ImpressionEvent>>(rejectedFile.readText())
+        } catch (_: Exception) {
+            try {
+                rejectedFile.renameTo(File(appContext.filesDir, "rejected_impressions.json.corrupt"))
+            } catch (_: Exception) {
+            }
+            emptyList()
+        }
+    }
+
+    /** Quarantine server-rejected events so they are never retried or counted. */
+    private fun quarantineLocked(rejected: List<ImpressionEvent>) {
+        if (rejected.isEmpty()) return
+        try {
+            val existing = loadRejected().associateBy { it.eventId }.toMutableMap()
+            rejected.forEach { existing[it.eventId] = it }
+            FileOutputStream(rejectedTempFile).use { out ->
+                out.write(json.encodeToString(existing.values.toList()).toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            if (!rejectedTempFile.renameTo(rejectedFile)) {
+                rejectedFile.delete()
+                rejectedTempFile.renameTo(rejectedFile)
+            }
+        } catch (_: Exception) {
+            // Quarantine is diagnostic only; the active queue must still drop
+            // rejected IDs so they cannot be double-counted on retry.
+        }
+    }
+
+    /**
+     * Wipes every queue that could carry plays from a previous tenant. Called
+     * on unpair and immediately before a new enrollment is persisted.
+     */
+    suspend fun clearTelemetryQueues() = withContext(Dispatchers.IO) {
+        flushJob?.cancel()
+        runtimeJob?.cancel()
+        flushJob = null
+        runtimeJob = null
+
+        stateMutex.withLock {
+            state = PersistedTelemetry()
+            persistLocked()
+        }
+        queueFile.delete()
+        tempFile.delete()
+        rejectedFile.delete()
+        rejectedTempFile.delete()
+        localDb.clearTelemetryQueues()
     }
 
     /** Starts the 30s flush loop, screen-runtime counter and network trigger. */
@@ -266,11 +325,19 @@ class PlaybackTelemetryTracker(
                 // unpaired; PlayerActivity handles re-pairing separately.
                 if (failure is DeviceUnpairedException) return
             } else {
-                val accepted = result.getOrNull()?.acceptedEventIds?.toSet().orEmpty()
-                val acknowledged = if (accepted.isEmpty()) batch.map { it.eventId } else accepted
+                val response = result.getOrNull()
+                val accepted = response?.acceptedEventIds?.toSet().orEmpty()
+                val duplicates = response?.duplicateEventIds?.toSet().orEmpty()
+                val rejected = response?.rejectedEventIds?.toSet().orEmpty()
+                // Duplicates were already accepted by the server; rejected IDs
+                // are explicitly not accepted and are moved to quarantine.
+                val acknowledged = accepted + duplicates
                 stateMutex.withLock {
+                    quarantineLocked(batch.filter { it.eventId in rejected })
                     state = state.copy(
-                        events = state.events.filterNot { it.eventId in acknowledged }
+                        events = state.events.filterNot {
+                            it.eventId in acknowledged || it.eventId in rejected
+                        }
                     )
                     persistLocked()
                 }

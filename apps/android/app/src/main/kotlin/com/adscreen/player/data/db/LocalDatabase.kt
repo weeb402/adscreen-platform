@@ -228,6 +228,22 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME,
         writableDatabase.delete("manifest_cache", null, null)
     }
 
+    /**
+     * Removes event and playback rows accumulated under a previous enrollment.
+     * Pairing codes and manifest state are handled separately.
+     */
+    fun clearTelemetryQueues() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("events_queue", null, null)
+            db.delete("playback_queue", null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     companion object {
         private const val DATABASE_NAME = "adscreen_player.db"
         private const val DATABASE_VERSION = 1

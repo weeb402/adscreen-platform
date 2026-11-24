@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import com.adscreen.player.receivers.InstallResultReceiver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 object SilentApkInstaller {
@@ -21,7 +23,13 @@ object SilentApkInstaller {
      * silently when the app is Device Owner. Returns true if the session was
      * committed; false if the caller should fall back to user-prompt install.
      */
-    fun installSilently(context: Context, apkFile: File): Boolean {
+    suspend fun installSilently(context: Context, apkFile: File): Boolean =
+        withContext(Dispatchers.IO) {
+            installSilentlyBlocking(context, apkFile)
+        }
+
+    /** Blocking variant for workers that already run off the main thread. */
+    fun installSilentlyBlocking(context: Context, apkFile: File): Boolean {
         if (!apkFile.exists() || apkFile.length() <= 0) return false
         if (!isDeviceOwner(context)) return false
 

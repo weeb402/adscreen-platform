@@ -1,10 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import {
-  verifyDeviceToken,
-  byteaToBuffer,
-  verifyPinPbkdf2,
-} from "@/lib/device/auth";
+import { verifyDeviceToken } from "@/lib/device/auth";
+import { verifyDevicePin } from "@/lib/device/pin-verification";
 import { logAuditEvent } from "@/lib/db/saas-store";
 
 export const dynamic = "force-dynamic";
@@ -66,27 +63,7 @@ export async function POST(req: NextRequest) {
 
     const admin = createAdminClient();
 
-    const { data: pinPolicy, error: policyError } = await admin
-      .from("device_pin_policies")
-      .select("pin_hash, salt, kdf, kdf_params, max_attempts")
-      .eq("device_id", device.id)
-      .maybeSingle();
-
-    const salt = byteaToBuffer(pinPolicy?.salt);
-    const expectedHash = byteaToBuffer(pinPolicy?.pin_hash);
-
-    const isValid =
-      !policyError &&
-      !!pinPolicy &&
-      !!salt &&
-      !!expectedHash &&
-      String(pinPolicy.kdf || "PBKDF2WithHmacSHA256") === "PBKDF2WithHmacSHA256" &&
-      verifyPinPbkdf2(
-        pin,
-        salt,
-        expectedHash,
-        pinPolicy.kdf_params as { iterations?: number; keyLength?: number } | null
-      );
+    const isValid = await verifyDevicePin(admin, device.id, pin);
 
     await logAuditEvent({
       orgId: device.org_id,

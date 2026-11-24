@@ -16,7 +16,7 @@ async function inspect() {
 
   const { data: users, error: userErr } = await supabase.auth.admin.listUsers();
   if (userErr) console.error("User error:", userErr);
-  else console.log("Auth Users (" + (users?.users?.length || 0) + "):", users?.users?.map(u => ({ id: u.id, email: u.email, role: u.user_metadata?.role })));
+  else console.log("Auth Users (" + (users?.users?.length || 0) + "):", users?.users?.map(u => ({ id: u.id, email: u.email, appRole: u.app_metadata?.role })));
 
   const { data: devices } = await supabase.from("devices").select("id, name, org_id, status");
   console.log("Devices (" + (devices?.length || 0) + "):", devices);

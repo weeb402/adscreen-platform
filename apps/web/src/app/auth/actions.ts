@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logAuditEvent } from "@/lib/db/saas-store";
 import { broadcastDeviceCommand } from "@/lib/device/broadcast";
+import { getAccountStatus, getPlatformRole } from "@/lib/auth/guards";
 import { normalizePlan, normalizePlanStatus, getPlanDefinition } from "@/lib/billing/plans";
 import crypto from "node:crypto";
 
@@ -85,10 +86,11 @@ export async function login(formData: FormData): Promise<{
 
     clearRateLimit(email);
 
-    // Verify User Role from Database User Metadata
+    // Roles/status are server-controlled app_metadata only. user_metadata is
+    // self-service and is never consulted for authorization.
     const user = authData.user;
-    const userRole = (user.user_metadata?.role as string) || "client";
-    const userStatus = (user.user_metadata?.status as string) || "active";
+    const userRole = getPlatformRole(user) || "client";
+    const userStatus = getAccountStatus(user);
 
     // Suspended account check
     if (userStatus === "suspended" && userRole !== "super_admin" && userRole !== "admin") {
@@ -199,7 +201,7 @@ export async function createClientAccount(formData: FormData) {
 
     if (!currentUser) return { error: "Authentication required." };
 
-    const callerRole = currentUser.user_metadata?.role;
+    const callerRole = getPlatformRole(currentUser);
     if (callerRole !== "super_admin" && callerRole !== "admin") {
       return { error: "Permission denied: Super Admin authorization required." };
     }
@@ -251,17 +253,20 @@ export async function createClientAccount(formData: FormData) {
       email,
       password,
       email_confirm: true,
-      user_metadata: {
+      app_metadata: {
         role: "client",
+        status: "active",
+        plan,
+        plan_status: "active",
+        screen_limit: screenLimit,
+        storage_limit_mb: storageLimitMb,
+        plan_expiry_date: planExpiryDate,
+      },
+      user_metadata: {
         full_name: name,
         contact_name: name,
         contact_email: email,
         org_name: orgName,
-        plan,
-        screen_limit: screenLimit,
-        storage_limit_mb: storageLimitMb,
-        status: "active",
-        plan_expiry_date: planExpiryDate,
         notes,
       },
     });
@@ -344,7 +349,7 @@ export async function resetClientPassword(clientEmail: string, customPassword?: 
     const { data: { user: currentUser } } = await supabase.auth.getUser();
 
     if (!currentUser) return { error: "Authentication required." };
-    const callerRole = currentUser.user_metadata?.role;
+    const callerRole = getPlatformRole(currentUser);
     if (callerRole !== "super_admin" && callerRole !== "admin") {
       return { error: "Permission denied." };
     }
@@ -389,7 +394,7 @@ export async function toggleClientStatus(clientEmail: string, newStatus: "active
     const { data: { user: currentUser } } = await supabase.auth.getUser();
 
     if (!currentUser) return { error: "Authentication required." };
-    const callerRole = currentUser.user_metadata?.role;
+    const callerRole = getPlatformRole(currentUser);
     if (callerRole !== "super_admin" && callerRole !== "admin") {
       return { error: "Permission denied." };
     }
@@ -400,10 +405,11 @@ export async function toggleClientStatus(clientEmail: string, newStatus: "active
 
     if (!targetUser) return { error: "Client user not found." };
 
-    // Update status in metadata
+    // Status is authorization data: write it only to service-role-controlled
+    // app_metadata. Legacy user_metadata is neither read nor trusted.
     await admin.auth.admin.updateUserById(targetUser.id, {
-      user_metadata: {
-        ...(targetUser.user_metadata || {}),
+      app_metadata: {
+        ...(targetUser.app_metadata || {}),
         status: newStatus,
       },
     });
@@ -476,7 +482,7 @@ export async function updateClientPlan(formData: FormData) {
     } = await supabase.auth.getUser();
 
     if (!currentUser) return { error: "Authentication required." };
-    const callerRole = currentUser.user_metadata?.role;
+    const callerRole = getPlatformRole(currentUser);
     if (callerRole !== "super_admin" && callerRole !== "admin") {
       return { error: "Permission denied." };
     }
@@ -522,7 +528,8 @@ export async function updateClientPlan(formData: FormData) {
       return { error: updateError?.message || "Organization not found." };
     }
 
-    // Keep legacy auth metadata in sync for older clients and login flows.
+    // Keep server-controlled auth claims in sync with the org row so the next
+    // token refresh reflects the new plan/status.
     try {
       const { data: member } = await admin
         .from("org_members")
@@ -537,8 +544,8 @@ export async function updateClientPlan(formData: FormData) {
         );
         if (userData?.user) {
           await admin.auth.admin.updateUserById(member.user_id, {
-            user_metadata: {
-              ...(userData.user.user_metadata || {}),
+            app_metadata: {
+              ...(userData.user.app_metadata || {}),
               plan,
               plan_status: planStatus,
               status: planStatus === "suspended" ? "suspended" : "active",
@@ -595,7 +602,7 @@ export async function deleteClientAccount(clientEmail: string) {
     const { data: { user: currentUser } } = await supabase.auth.getUser();
 
     if (!currentUser) return { error: "Authentication required." };
-    const callerRole = currentUser.user_metadata?.role;
+    const callerRole = getPlatformRole(currentUser);
     if (callerRole !== "super_admin" && callerRole !== "admin") {
       return { error: "Permission denied." };
     }

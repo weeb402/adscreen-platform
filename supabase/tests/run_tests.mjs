@@ -32,7 +32,9 @@ async function runTestSuite() {
     create table if not exists auth.users (
       id uuid primary key default gen_random_uuid(),
       email text unique,
-      created_at timestamptz default now()
+      created_at timestamptz default now(),
+      raw_user_meta_data jsonb not null default '{}'::jsonb,
+      raw_app_meta_data jsonb not null default '{}'::jsonb
     );
 
     -- Mock Supabase auth.uid() function with session variable support
@@ -44,6 +46,23 @@ async function runTestSuite() {
     create or replace function auth.role() returns text as $$
       select coalesce(nullif(current_setting('request.jwt.claim.role', true), ''), 'anon');
     $$ language sql stable;
+
+    -- Mock the signed JWT payload. Supabase's auth.jwt() returns the full JWT
+    -- object; is_super_admin() reads only its app_metadata claim.
+    create or replace function auth.jwt() returns jsonb as $$
+      select jsonb_build_object(
+        'app_metadata',
+        coalesce(
+          nullif(current_setting('request.jwt.claim.app_metadata', true), '')::jsonb,
+          '{}'::jsonb
+        )
+      );
+    $$ language sql stable;
+
+    grant usage on schema auth to anon, authenticated, service_role;
+    grant execute on function auth.uid() to anon, authenticated, service_role;
+    grant execute on function auth.role() to anon, authenticated, service_role;
+    grant execute on function auth.jwt() to anon, authenticated, service_role;
   `);
 
   // 2. Apply every migration in filename order (schema, resolver, leads,
@@ -121,7 +140,7 @@ async function runTestSuite() {
     try {
       return await fn();
     } finally {
-      await db.exec(`reset role; set request.jwt.claim.sub = ''; set request.jwt.claim.role = '';`);
+      await db.exec(`reset role; set request.jwt.claim.sub = ''; set request.jwt.claim.role = ''; set request.jwt.claim.app_metadata = '';`);
     }
   }
 
@@ -131,6 +150,21 @@ async function runTestSuite() {
       return await fn();
     } finally {
       await db.exec(`set request.jwt.claim.role = '';`);
+    }
+  }
+
+  async function asUserWithAppMetadata(userId, appMetadata, fn) {
+    const metadataJson = JSON.stringify(appMetadata);
+    await db.exec(`
+      set request.jwt.claim.sub = '${userId}';
+      set request.jwt.claim.role = 'authenticated';
+      set request.jwt.claim.app_metadata = '${metadataJson}';
+      set role authenticated;
+    `);
+    try {
+      return await fn();
+    } finally {
+      await db.exec(`reset role; set request.jwt.claim.sub = ''; set request.jwt.claim.role = ''; set request.jwt.claim.app_metadata = '';`);
     }
   }
 
@@ -205,6 +239,52 @@ async function runTestSuite() {
     if (parseInt(res.rows[0].count) !== 0) throw new Error('FAIL: Client read device_credentials!');
     console.log('✓ TEST 7: device_credentials has NO client access (returned 0 rows for admin).');
   });
+
+  // TEST 8: Self-service user_metadata cannot escalate platform privileges.
+  const escalationUser = crypto.randomUUID();
+  await db.exec(`
+    insert into auth.users (id, email, raw_user_meta_data, raw_app_meta_data)
+    values (
+      '${escalationUser}',
+      'escalation@orga.com',
+      '{"role":"client"}'::jsonb,
+      '{"role":"client"}'::jsonb
+    );
+  `);
+
+  // Simulate the self-escalation attempt at the auth-storage layer. The
+  // decisive check below runs with a signed client JWT (app_metadata role
+  // client), so a user-controlled metadata value must still be ignored.
+  await db.exec(`
+    update auth.users
+    set raw_user_meta_data = raw_user_meta_data
+      || '{"role":"super_admin","platform_role":"super_admin"}'::jsonb
+    where id = '${escalationUser}';
+  `);
+
+  await asUserWithAppMetadata(
+    escalationUser,
+    { role: "client", status: "active" },
+    async () => {
+      const res = await db.query('select public.is_super_admin() as is_admin;');
+      if (res.rows[0].is_admin) {
+        throw new Error('FAIL: user_metadata.role=super_admin granted SQL super admin!');
+      }
+      console.log('✓ TEST 8: Self-declared user_metadata.role cannot grant super admin.');
+    }
+  );
+
+  await asUserWithAppMetadata(
+    escalationUser,
+    { role: "super_admin", status: "active" },
+    async () => {
+      const res = await db.query('select public.is_super_admin() as is_admin;');
+      if (!res.rows[0].is_admin) {
+        throw new Error('FAIL: app_metadata.role=super_admin was not honored!');
+      }
+      console.log('✓ TEST 9: Service-controlled app_metadata.role still grants super admin.');
+    }
+  );
 
   // 5. Test Manifest Resolver Stored Procedure
   console.log('\n--- Step 5: Testing Manifest Resolver Stored Procedure ---');

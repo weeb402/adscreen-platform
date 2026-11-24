@@ -12,6 +12,7 @@ import {
   hashPinPbkdf2,
   deriveDeviceRecoveryKey,
   computeRecoveryCode,
+  requireRecoveryMasterSecret,
 } from "@/lib/device/auth";
 
 const PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -487,8 +488,7 @@ export async function getEmergencyRecoveryCode(deviceId: string) {
     return { error: "Device credentials not found or device not enrolled yet" };
   }
 
-  const masterSecret = process.env.RECOVERY_MASTER_SECRET || "0000000000000000000000000000000000000000000000000000000000000000";
-  const recoveryKey = deriveDeviceRecoveryKey(masterSecret, deviceId);
+  const recoveryKey = deriveDeviceRecoveryKey(requireRecoveryMasterSecret(), deviceId);
   const currentCounter = creds.recovery_counter_last_used;
 
   // Generate valid codes for current counter and window (+1, +2)

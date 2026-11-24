@@ -23,9 +23,9 @@ export default async function AdminPage() {
     redirect("/login?portal=admin");
   }
 
-  const isSuperAdmin =
-    user.user_metadata?.role === "super_admin" ||
-    user.user_metadata?.role === "admin";
+  const appRole =
+    typeof user.app_metadata?.role === "string" ? user.app_metadata.role : null;
+  const isSuperAdmin = appRole === "super_admin" || appRole === "admin";
 
   if (!isSuperAdmin) {
     redirect("/client?error=Access+denied.+Super+Admin+Portal+is+restricted+to+platform+administrators.");

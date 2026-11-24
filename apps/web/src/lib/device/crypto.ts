@@ -19,13 +19,28 @@ export function timingSafeEqualStrings(a: string, b: string): boolean {
 }
 
 /**
+ * Loads the server-only recovery master secret. There is deliberately no
+ * fallback: a missing/weak secret must fail closed instead of issuing
+ * predictable device recovery keys.
+ */
+export function requireRecoveryMasterSecret(): string {
+  const secret = (process.env.RECOVERY_MASTER_SECRET || "").trim();
+  if (!/^[0-9a-fA-F]{64}$/.test(secret)) {
+    throw new Error(
+      "RECOVERY_MASTER_SECRET must be a 256-bit (64 hex character) server-only secret."
+    );
+  }
+  return secret;
+}
+
+/**
  * Derives a per-device recovery key from master secret using HKDF.
  */
 export function deriveDeviceRecoveryKey(masterSecretHex: string, deviceId: string): string {
-  const masterKey = Buffer.from(
-    masterSecretHex || "0000000000000000000000000000000000000000000000000000000000000000",
-    "hex"
-  );
+  if (!/^[0-9a-fA-F]{64}$/.test(masterSecretHex || "")) {
+    throw new Error("A valid 256-bit recovery master secret is required.");
+  }
+  const masterKey = Buffer.from(masterSecretHex, "hex");
   const derived = crypto.hkdfSync(
     "sha256",
     masterKey,

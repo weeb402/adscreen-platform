@@ -1,0 +1,7 @@
+# Repository ownership. Update with real GitHub handles at handover.
+* @adscreen-platform/maintainers
+
+/apps/web/ @adscreen-platform/web
+/apps/android/ @adscreen-platform/android
+/supabase/ @adscreen-platform/backend
+/.github/workflows/ @adscreen-platform/devops

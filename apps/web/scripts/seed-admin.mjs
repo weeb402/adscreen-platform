@@ -54,8 +54,11 @@ async function seedAdmin() {
     const { data: updated, error: updateErr } = await supabase.auth.admin.updateUserById(adminUser.id, {
       password: adminPassword,
       email_confirm: true,
-      user_metadata: {
+      app_metadata: {
         role: "super_admin",
+        status: "active",
+      },
+      user_metadata: {
         full_name: adminName,
         email: adminEmail,
       },
@@ -68,8 +71,11 @@ async function seedAdmin() {
       email: adminEmail,
       password: adminPassword,
       email_confirm: true,
-      user_metadata: {
+      app_metadata: {
         role: "super_admin",
+        status: "active",
+      },
+      user_metadata: {
         full_name: adminName,
         email: adminEmail,
       },

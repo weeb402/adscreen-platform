@@ -2,6 +2,7 @@ package com.adscreen.player.data.cache
 
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -245,18 +246,14 @@ class AssetCacheManager(
             }
         }
 
-        if (totalSize <= maxSizeBytes) return
-
-        // If the active playlist alone exceeds the hard ceiling, keep active
-        // files but continue evicting oldest remaining files to prevent
-        // unbounded growth from leftovers we could not classify.
-        for (file in sortedFiles) {
-            if (totalSize <= maxSizeBytes) break
-            if (!file.exists()) continue
-            val length = file.length()
-            if (file.delete()) {
-                totalSize -= length
-            }
+        if (totalSize > maxSizeBytes) {
+            // The remaining bytes belong to protected active playlist items.
+            // Deleting them would blank playback, so surface a warning instead.
+            Log.w(
+                "AssetCacheManager",
+                "Cache quota exceeded by ${totalSize - maxSizeBytes} bytes after protecting " +
+                    "${protectedNames.size} active media file(s). Playback continues."
+            )
         }
     }
 

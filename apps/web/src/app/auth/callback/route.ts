@@ -48,7 +48,7 @@ export async function GET(request: Request) {
 async function ensureUserOrganization(supabase: any, user: any) {
   try {
     // Platform administrators must never get an unintended personal org.
-    const platformRole = user.app_metadata?.role || user.user_metadata?.role;
+    const platformRole = user.app_metadata?.role;
     if (platformRole === "super_admin" || platformRole === "admin") {
       return;
     }
