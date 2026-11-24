@@ -294,6 +294,7 @@ class PlayerActivity : ComponentActivity() {
         acquirePlaybackWifiLock()
 
         Log.i(TAG, "OTA auto-update is commented out for manual version testing")
+        Log.i(TAG, "Screen pinning / Lock Task Mode is commented out for manual version testing")
 
         // Commercial panels frequently boot with the Wi-Fi radio switched off
         // and no one on site to open Settings. Reclaim it immediately and keep
@@ -917,11 +918,14 @@ class PlayerActivity : ComponentActivity() {
             } catch (e: Exception) {
                 Log.w(TAG, "exitKiosk during recovery unlock failed", e)
             }
+            // TODO(RE-ENABLE-KIOSK-PINNING): Uncomment after multi-version APK testing is complete
+            /* KIOSK_PINNING_DISABLED_FOR_TESTING
             try {
                 stopLockTask()
             } catch (_: Exception) {
                 // Not in lock task mode, or OEM rejected the call.
             }
+            */
             isKioskActiveState.value = false
             technicianMessage.value = message
             technicianPanelVisible.value = true
@@ -957,10 +961,13 @@ class PlayerActivity : ComponentActivity() {
             kioskManager.exitKiosk(this)
         } catch (_: Exception) {
         }
+        // TODO(RE-ENABLE-KIOSK-PINNING): Uncomment after multi-version APK testing is complete
+        /* KIOSK_PINNING_DISABLED_FOR_TESTING
         try {
             stopLockTask()
         } catch (_: Exception) {
         }
+        */
         isKioskActiveState.value = false
         technicianPanelVisible.value = false
 
@@ -1048,10 +1055,13 @@ class PlayerActivity : ComponentActivity() {
             kioskManager.exitKiosk(this)
         } catch (_: Exception) {
         }
+        // TODO(RE-ENABLE-KIOSK-PINNING): Uncomment after multi-version APK testing is complete
+        /* KIOSK_PINNING_DISABLED_FOR_TESTING
         try {
             stopLockTask()
         } catch (_: Exception) {
         }
+        */
         try {
             val uninstall = Intent(
                 Intent.ACTION_DELETE,

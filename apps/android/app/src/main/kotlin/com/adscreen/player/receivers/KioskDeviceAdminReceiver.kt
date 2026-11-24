@@ -45,10 +45,13 @@ class KioskDeviceAdminReceiver : DeviceAdminReceiver() {
                 val admin = ComponentName(context, KioskDeviceAdminReceiver::class.java)
                 if (!dpm.isDeviceOwnerApp(context.packageName)) return
 
+                // TODO(RE-ENABLE-KIOSK-PINNING): Uncomment after multi-version APK testing is complete
+                /* KIOSK_PINNING_DISABLED_FOR_TESTING
                 dpm.setLockTaskPackages(admin, arrayOf(context.packageName))
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                     dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
                 }
+                */
                 dpm.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to apply device owner restrictions", e)
