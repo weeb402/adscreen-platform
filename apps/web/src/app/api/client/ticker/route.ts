@@ -1,4 +1,5 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -58,11 +59,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     }
 
-    const { data: member } = await supabase
+    const { data: member, error: memberError } = await supabase
       .from("org_members")
       .select("org_id")
       .eq("user_id", user.id)
       .maybeSingle();
+    if (memberError) {
+      return NextResponse.json(
+        { error: `Organization lookup failed: ${memberError.message}` },
+        { status: 500 }
+      );
+    }
     if (!member?.org_id) {
       return NextResponse.json({ error: "Organization not found." }, { status: 403 });
     }
@@ -121,6 +128,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: updateError.message }, { status: 500 });
       }
     }
+
+    revalidatePath("/client");
 
     return NextResponse.json({
       success: true,

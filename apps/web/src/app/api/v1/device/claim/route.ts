@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -310,6 +311,11 @@ export async function POST(request: NextRequest) {
         { status: 500 }
       );
     }
+
+    // The portal cache must reflect the newly active screen immediately.
+    revalidatePath("/client");
+    revalidatePath("/devices");
+    revalidatePath(`/devices/${deviceRecord.id}`);
 
     // 6. Return org config + non-secret PIN metadata.
     const [settingsRes, pinRes] = await Promise.all([

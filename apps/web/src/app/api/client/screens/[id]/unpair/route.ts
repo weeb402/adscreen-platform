@@ -27,12 +27,19 @@ export async function POST(_request: NextRequest, { params }: RouteContext) {
     return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }
 
-  const { data: member } = await supabase
+  const { data: member, error: memberError } = await supabase
     .from("org_members")
     .select("org_id, role")
     .eq("user_id", user.id)
     .limit(1)
     .maybeSingle();
+
+  if (memberError) {
+    return NextResponse.json(
+      { error: `Organization lookup failed: ${memberError.message}` },
+      { status: 500 }
+    );
+  }
 
   if (!member?.org_id) {
     return NextResponse.json({ error: "Organization not found." }, { status: 403 });
@@ -77,6 +84,13 @@ export async function POST(_request: NextRequest, { params }: RouteContext) {
       .neq("status", "revoked"),
     getOrganizationQuota(member.org_id),
   ]);
+
+  if (usageResult.error) {
+    return NextResponse.json(
+      { error: `Screen count lookup failed: ${usageResult.error.message}` },
+      { status: 500 }
+    );
+  }
 
   const screensRemaining = usageResult.count ?? 0;
 

@@ -5,6 +5,7 @@ import {
   getAdminClientsList,
   getAdminAllScreensList,
   getAdminAuditLogs,
+  type QueryIssue,
 } from "@/lib/db/saas-store";
 import { AdminPortalDashboard } from "@/components/admin/AdminPortalDashboard";
 
@@ -14,6 +15,38 @@ export const metadata = {
 };
 
 export const dynamic = "force-dynamic";
+
+function DiagnosticBanner({ issues }: { issues: QueryIssue[] }) {
+  if (issues.length === 0) return null;
+
+  return (
+    <div
+      role="alert"
+      className="mx-auto mb-6 max-w-[1600px] rounded-2xl border border-red-500/40 bg-red-950/50 p-4 text-red-100"
+    >
+      <p className="text-sm font-bold uppercase tracking-wider text-red-300">
+        Admin data query error
+      </p>
+      <div className="mt-3 space-y-3">
+        {issues.map((issue, index) => (
+          <div
+            key={`${issue.source}-${issue.code}-${index}`}
+            className="rounded-xl border border-red-500/25 bg-black/25 p-3"
+          >
+            <p className="text-xs font-bold text-red-200">
+              {issue.source} · <code className="font-mono">{issue.code}</code>
+            </p>
+            <p className="mt-1 text-sm break-words">{issue.message}</p>
+            <p className="mt-1 text-xs text-red-200/75">
+              Hint: {issue.hint || "none provided"}
+              {issue.details ? ` · Details: ${issue.details}` : ""}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default async function AdminPage() {
   const supabase = await createClient();
@@ -32,20 +65,30 @@ export default async function AdminPage() {
   }
 
   // Fetch real data exclusively from the database
-  const [metrics, clients, screens, auditLogs] = await Promise.all([
+  const [metricsResult, clientsResult, screensResult, auditResult] = await Promise.all([
     getAdminPlatformMetrics(),
     getAdminClientsList(),
     getAdminAllScreensList(),
     getAdminAuditLogs(100),
   ]);
 
+  const issues = [
+    ...metricsResult.issues,
+    ...clientsResult.issues,
+    ...screensResult.issues,
+    ...auditResult.issues,
+  ];
+
   return (
-    <AdminPortalDashboard
-      metrics={metrics}
-      initialClients={clients}
-      initialScreens={screens}
-      initialAuditLogs={auditLogs}
-      adminEmail=""
-    />
+    <>
+      <DiagnosticBanner issues={issues} />
+      <AdminPortalDashboard
+        metrics={metricsResult.metrics}
+        initialClients={clientsResult.clients}
+        initialScreens={screensResult.screens}
+        initialAuditLogs={auditResult.logs}
+        adminEmail=""
+      />
+    </>
   );
 }

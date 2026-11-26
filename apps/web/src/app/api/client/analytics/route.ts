@@ -19,11 +19,17 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     }
 
-    const { data: member } = await supabase
+    const { data: member, error: memberError } = await supabase
       .from("org_members")
       .select("org_id")
       .eq("user_id", user.id)
       .maybeSingle();
+    if (memberError) {
+      return NextResponse.json(
+        { error: `Organization lookup failed: ${memberError.message}` },
+        { status: 500 }
+      );
+    }
     if (!member?.org_id) {
       return NextResponse.json({ error: "Organization not found." }, { status: 403 });
     }
@@ -32,12 +38,18 @@ export async function GET(request: NextRequest) {
     let deviceId: string | null = requestedDeviceId;
     if (requestedDeviceId) {
       const admin = createAdminClient();
-      const { data: device } = await admin
+      const { data: device, error: deviceError } = await admin
         .from("devices")
         .select("id")
         .eq("id", requestedDeviceId)
         .eq("org_id", member.org_id)
         .maybeSingle();
+      if (deviceError) {
+        return NextResponse.json(
+          { error: `Screen lookup failed: ${deviceError.message}` },
+          { status: 500 }
+        );
+      }
       if (!device) {
         return NextResponse.json(
           { error: "Screen not found in your organization." },

@@ -269,14 +269,16 @@ export function ClientPortalDashboard({
 
   // Sync server-refreshed screen status (online/offline, state) into local state
   // after each 10s poll without losing the client's in-progress selections.
+  // This must use the resolved prop: the page supplies `devices`, not
+  // `initialScreens`, and syncing from the latter wiped every paired screen.
   useEffect(() => {
-    setScreens(initialScreens);
+    setScreens(resolvedInitialScreens);
     setSelectedScreenIds((prev) => {
       if (prev.length === 0) return prev;
-      const valid = prev.filter((id) => initialScreens.some((s) => s.id === id));
+      const valid = prev.filter((id) => resolvedInitialScreens.some((s) => s.id === id));
       return valid.length === prev.length ? prev : valid;
     });
-  }, [initialScreens]);
+  }, [resolvedInitialScreens]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);

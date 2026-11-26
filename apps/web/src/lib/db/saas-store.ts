@@ -28,6 +28,68 @@ function lastHeartbeatAt(device: {
   return device.last_heartbeat_at || device.last_seen_at || null;
 }
 
+export type QueryIssue = {
+  source: string;
+  code: string;
+  message: string;
+  hint?: string | null;
+  details?: string | null;
+};
+
+type QueryErrorLike = {
+  code?: string | null;
+  message: string;
+  hint?: string | null;
+  details?: string | null;
+};
+
+export function toQueryIssue(source: string, error: QueryErrorLike): QueryIssue {
+  return {
+    source,
+    code: error.code || "UNKNOWN",
+    message: error.message,
+    hint: error.hint ?? null,
+    details: error.details ?? null,
+  };
+}
+
+export type ClientPortalUser = {
+  id: string;
+  email?: string | null;
+  app_metadata?: Record<string, unknown> | null;
+  user_metadata?: Record<string, unknown> | null;
+};
+
+export type ClientOrgRow = {
+  id: string;
+  name: string;
+  slug: string;
+  created_at: string;
+  updated_at?: string | null;
+  owner_id?: string | null;
+  plan?: string | null;
+  plan_status?: string | null;
+  plan_expiry_date?: string | null;
+  max_screens?: number | null;
+  max_storage_bytes?: number | null;
+};
+
+export type ClientPortalDataResult =
+  | {
+      error: "QUERY_FAILED";
+      issues: QueryIssue[];
+    }
+  | {
+      clientOrg: ClientOrganization;
+      devices: StandeeDevice[];
+      mediaItems: MediaItem[];
+      issues: QueryIssue[];
+    };
+
+function metadataString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
 export function normalizeDeviceOrientation(value?: string | null): DeviceOrientation {
   if (value === "reverse_portrait" || value === "landscape" || value === "portrait") {
     return value;
@@ -54,55 +116,68 @@ async function resolveSnapshotUrl(storagePath?: string | null): Promise<string |
 export async function getAdminPlatformMetrics() {
   const admin = createAdminClient();
 
-  const [{ data: orgs }, { data: devices }, { data: media }] = await Promise.all([
+  const [orgsResult, devicesResult, mediaResult] = await Promise.all([
     admin.from("organizations").select("id, name, slug, created_at").neq("slug", "adscreen-hq"),
     admin.from("devices").select("id, status, paused, kiosk_active, last_seen_at, last_heartbeat_at"),
     admin.from("media_assets").select("id, size_bytes").is("deleted_at", null),
   ]);
 
+  const issues: QueryIssue[] = [];
+  if (orgsResult.error) issues.push(toQueryIssue("admin.organizations", orgsResult.error));
+  if (devicesResult.error) issues.push(toQueryIssue("admin.devices", devicesResult.error));
+  if (mediaResult.error) issues.push(toQueryIssue("admin.media_assets", mediaResult.error));
+
   const now = Date.now();
-  const totalClients = orgs?.length || 0;
-  const activeDevices = (devices || []).filter((d) => d.status !== "revoked");
+  const orgs = orgsResult.data ?? [];
+  const devices = devicesResult.data ?? [];
+  const media = mediaResult.data ?? [];
+  const activeDevices = devices.filter((d) => d.status !== "revoked");
+  const totalClients = orgs.length;
   const totalDevices = activeDevices.length;
 
   let onlineCount = 0;
   let runningAdsCount = 0;
 
-  if (devices) {
-    for (const d of activeDevices) {
-      const heartbeat = lastHeartbeatAt(d);
-      const lastSeen = heartbeat ? new Date(heartbeat).getTime() : 0;
-      const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && d.status === "active";
-      if (isOnline) {
-        onlineCount++;
-        if (d.kiosk_active && !d.paused) {
-          runningAdsCount++;
-        }
+  for (const d of activeDevices) {
+    const heartbeat = lastHeartbeatAt(d);
+    const lastSeen = heartbeat ? new Date(heartbeat).getTime() : 0;
+    const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && d.status === "active";
+    if (isOnline) {
+      onlineCount++;
+      if (d.kiosk_active && !d.paused) {
+        runningAdsCount++;
       }
     }
   }
 
   const offlineCount = totalDevices - onlineCount;
-  const totalBytes = media?.reduce((acc, m) => acc + (m.size_bytes || 0), 0) || 0;
+  const totalBytes = media.reduce((acc, m) => acc + (m.size_bytes || 0), 0);
   const totalStorageMb = totalBytes > 0 ? Number((totalBytes / (1024 * 1024)).toFixed(2)) : 0;
 
   return {
-    totalClients,
-    totalDevices,
-    onlineCount,
-    offlineCount,
-    runningAdsCount,
-    totalStorageMb,
+    metrics: {
+      totalClients,
+      totalDevices,
+      onlineCount,
+      offlineCount,
+      runningAdsCount,
+      totalStorageMb,
+    },
+    issues,
   };
 }
 
 /**
  * Super Admin: List all real clients with their usage and limits
  */
-export async function getAdminClientsList(): Promise<ClientOrganization[]> {
+export async function getAdminClientsList(): Promise<{
+  clients: ClientOrganization[];
+  issues: QueryIssue[];
+}> {
   const admin = createAdminClient();
+  const issues: QueryIssue[] = [];
 
-  const { data: orgs } = await admin
+  const orgsResult = await admin
     .from("organizations")
     .select(
       "id, name, slug, created_at, updated_at, plan, plan_status, plan_expiry_date, max_screens, max_storage_bytes"
@@ -110,31 +185,44 @@ export async function getAdminClientsList(): Promise<ClientOrganization[]> {
     .neq("slug", "adscreen-hq")
     .order("created_at", { ascending: false });
 
-  if (!orgs || orgs.length === 0) return [];
+  if (orgsResult.error) issues.push(toQueryIssue("admin.organizations", orgsResult.error));
+  const orgs = orgsResult.data ?? [];
+  if (orgs.length === 0) return { clients: [], issues };
 
   // Fetch users to map contact details. Plan/quota values come from the
   // organizations table, which is the authoritative commercial record.
-  const { data: usersData } = await admin.auth.admin.listUsers();
-  const users = usersData?.users || [];
+  const usersResult = await admin.auth.admin.listUsers();
+  if (usersResult.error) issues.push(toQueryIssue("admin.auth.users", usersResult.error));
+  const users = usersResult.data?.users ?? [];
 
-  const { data: orgMembers } = await admin.from("org_members").select("org_id, user_id");
-  const { data: devices } = await admin
+  const membersResult = await admin.from("org_members").select("org_id, user_id");
+  if (membersResult.error) issues.push(toQueryIssue("admin.org_members", membersResult.error));
+
+  const devicesResult = await admin
     .from("devices")
     .select("id, org_id, status, paused, kiosk_active, last_seen_at, last_heartbeat_at");
-  const { data: media } = await admin
+  if (devicesResult.error) issues.push(toQueryIssue("admin.devices", devicesResult.error));
+
+  const mediaResult = await admin
     .from("media_assets")
     .select("id, org_id, size_bytes")
     .is("deleted_at", null);
+  if (mediaResult.error) issues.push(toQueryIssue("admin.media_assets", mediaResult.error));
+
+  const orgMembers = membersResult.data ?? [];
+  const devices = devicesResult.data ?? [];
+  const media = mediaResult.data ?? [];
 
   const clients: ClientOrganization[] = orgs.map((org) => {
     // Find owner / member user for this org
-    const member = orgMembers?.find((m) => m.org_id === org.id);
+    const member = orgMembers.find((m) => m.org_id === org.id);
     const user = member ? users.find((u) => u.id === member.user_id) : undefined;
     const meta = user?.user_metadata || {};
 
-    const orgDevices =
-      devices?.filter((d) => d.org_id === org.id && d.status !== "revoked") || [];
-    const orgMedia = media?.filter((m) => m.org_id === org.id) || [];
+    const orgDevices = devices.filter(
+      (d) => d.org_id === org.id && d.status !== "revoked"
+    );
+    const orgMedia = media.filter((m) => m.org_id === org.id);
 
     const storageBytes = orgMedia.reduce((sum, m) => sum + (m.size_bytes || 0), 0);
     const maxStorageBytes =
@@ -178,16 +266,20 @@ export async function getAdminClientsList(): Promise<ClientOrganization[]> {
     };
   });
 
-  return clients;
+  return { clients, issues };
 }
 
 /**
  * Super Admin: List all screens across all clients
  */
-export async function getAdminAllScreensList(): Promise<StandeeDevice[]> {
+export async function getAdminAllScreensList(): Promise<{
+  screens: StandeeDevice[];
+  issues: QueryIssue[];
+}> {
   const admin = createAdminClient();
+  const issues: QueryIssue[] = [];
 
-  const [{ data: rawDevices }, { data: orgs }] = await Promise.all([
+  const [devicesResult, orgsResult] = await Promise.all([
     admin
       .from("devices")
       .select("id, org_id, name, os, status, orientation, is_muted, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at")
@@ -195,12 +287,17 @@ export async function getAdminAllScreensList(): Promise<StandeeDevice[]> {
     admin.from("organizations").select("id, name"),
   ]);
 
-  if (!rawDevices || rawDevices.length === 0) return [];
+  if (devicesResult.error) issues.push(toQueryIssue("admin.devices", devicesResult.error));
+  if (orgsResult.error) issues.push(toQueryIssue("admin.organizations", orgsResult.error));
+
+  const rawDevices = devicesResult.data ?? [];
+  const orgs = orgsResult.data ?? [];
+  if (rawDevices.length === 0) return { screens: [], issues };
 
   const now = Date.now();
 
-  return Promise.all(rawDevices.map(async (d) => {
-    const org = orgs?.find((o) => o.id === d.org_id);
+  const screens = await Promise.all(rawDevices.map(async (d) => {
+    const org = orgs.find((o) => o.id === d.org_id);
     const heartbeat = lastHeartbeatAt(d);
     const lastSeen = heartbeat ? new Date(heartbeat).getTime() : 0;
     const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && d.status === "active";
@@ -241,54 +338,39 @@ export async function getAdminAllScreensList(): Promise<StandeeDevice[]> {
       client_name: org?.name || "Direct Client",
     };
   }));
+
+  return { screens, issues };
 }
 
 /**
- * Client Portal: Get data strictly scoped to logged-in user's organization
+ * Client Portal: Get data strictly scoped to a previously verified org_id.
+ *
+ * The organization is resolved by the page from supabase.auth.getUser(),
+ * org_members, organizations.owner_id and app_metadata.org_id. That keeps this
+ * loader free of nested joins: a media/playlist schema issue can never stop the
+ * device rows from rendering.
  */
-export async function getClientPortalData(userId: string) {
+export async function getClientPortalData({
+  user,
+  org,
+}: {
+  user: ClientPortalUser;
+  org: ClientOrgRow;
+}): Promise<ClientPortalDataResult> {
   const admin = createAdminClient();
-
-  // Find member's organization
-  const { data: member } = await admin
-    .from("org_members")
-    .select(
-      "org_id, role, organizations(id, name, slug, created_at, plan, plan_status, plan_expiry_date, max_screens, max_storage_bytes)"
-    )
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (!member || !member.organizations) {
-    return { error: "NO_ORGANIZATION" };
-  }
-
-  const org = member.organizations as unknown as {
-    id: string;
-    name: string;
-    slug: string;
-    created_at: string;
-    plan: string | null;
-    plan_status: string | null;
-    plan_expiry_date: string | null;
-    max_screens: number | null;
-    max_storage_bytes: number | null;
-  };
-  const orgId = member.org_id;
-
-  // Get user metadata for contact details / legacy fallback only. Commercial
-  // limits are read from the organization row.
-  const { data: userData } = await admin.auth.admin.getUserById(userId);
-  const meta = userData?.user?.user_metadata || {};
+  const issues: QueryIssue[] = [];
+  const orgId = org.id;
+  const meta = user.user_metadata || {};
 
   const maxStorageBytes = Math.min(
     Number(org.max_storage_bytes) || DEFAULT_MAX_STORAGE_BYTES,
     CLIENT_STORAGE_QUOTA_BYTES
   );
   const maxScreens = Number(org.max_screens) || 5;
-  const planStatus = normalizePlanStatus(org.plan_status ?? meta.status);
+  const planStatus = normalizePlanStatus(org.plan_status ?? metadataString(meta.status));
   const planExpiryDate =
     org.plan_expiry_date ||
-    meta.plan_expiry_date ||
+    metadataString(meta.plan_expiry_date) ||
     new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString();
   const clientStatus: ClientStatus =
     planStatus === "suspended"
@@ -301,9 +383,12 @@ export async function getClientPortalData(userId: string) {
     id: org.id,
     name: org.name,
     slug: org.slug,
-    contact_name: meta.contact_name || userData?.user?.user_metadata?.full_name || org.name,
-    contact_email: userData?.user?.email || meta.contact_email || "",
-    plan: normalizePlan(org.plan ?? meta.plan),
+    contact_name:
+      metadataString(meta.contact_name) ||
+      metadataString(meta.full_name) ||
+      org.name,
+    contact_email: user.email || metadataString(meta.contact_email) || "",
+    plan: normalizePlan(org.plan ?? metadataString(meta.plan)),
     plan_status: planStatus,
     screen_limit: maxScreens,
     storage_limit_mb: Math.max(1, Math.round(maxStorageBytes / (1024 * 1024))),
@@ -311,71 +396,112 @@ export async function getClientPortalData(userId: string) {
     storage_used_bytes: 0,
     status: clientStatus,
     plan_expiry_date: planExpiryDate,
-    notes: meta.notes || "",
+    notes: metadataString(meta.notes),
     created_at: org.created_at,
-    updated_at: org.created_at,
+    updated_at: org.updated_at || org.created_at,
   };
 
-  // Fetch screens strictly scoped to this org
-  const { data: rawDevices } = await admin
+  // Fetch screens first, scoped strictly to the verified organization. Using
+  // select("*") avoids a hardcoded column list hiding newer schema fields.
+  const devicesResult = await admin
     .from("devices")
-    .select("id, org_id, name, os, status, orientation, is_muted, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at")
+    .select("*")
     .eq("org_id", orgId)
     .order("created_at", { ascending: false });
 
-  const now = Date.now();
-  const devices: StandeeDevice[] = await Promise.all((rawDevices || []).map(async (d) => {
-    const heartbeat = lastHeartbeatAt(d);
-    const lastSeen = heartbeat ? new Date(heartbeat).getTime() : 0;
-    const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && d.status === "active";
-
-    let state: "unpaired" | "idle" | "playing" | "paused" | "offline" = "offline";
-    if (d.status === "pending") state = "unpaired";
-    else if (!isOnline) state = "offline";
-    else if (d.paused) state = "paused";
-    else if (d.kiosk_active) state = "playing";
-    else state = "idle";
-
-    const hw = (d.hardware_info as Record<string, unknown>) || {};
-    const resolution = (hw.resolution as string) || "1920x1080 (FHD)";
-    const platform = (d.os === "windows" ? "windows" : "android") as "windows" | "android";
-    const currentAd = d.current_item ? (typeof d.current_item === "object" ? (d.current_item as any).title : String(d.current_item)) : undefined;
-
+  if (devicesResult.error) {
     return {
-      id: d.id,
-      org_id: d.org_id,
-      name: d.name,
-      platform,
-      resolution,
-      status: d.status as any,
-      state,
-      paused: d.paused,
-      kiosk_active: d.kiosk_active,
-      kiosk_desired: d.kiosk_desired,
-      orientation: normalizeDeviceOrientation(d.orientation),
-      is_muted: d.is_muted !== false,
-      last_seen_at: d.last_seen_at,
-      last_heartbeat_at: d.last_heartbeat_at,
-      app_version: d.app_version || "1.0.0",
-      ip_address: hw.ip as string | undefined,
-      current_ad_title: currentAd,
-      snapshot_url: await resolveSnapshotUrl(d.snapshot_storage_path),
-      snapshot_captured_at: d.snapshot_captured_at,
-      created_at: d.created_at,
-      client_name: org.name,
+      error: "QUERY_FAILED",
+      issues: [toQueryIssue("devices", devicesResult.error)],
     };
-  }));
+  }
 
-  // Fetch media assets strictly scoped to this org
-  const { data: rawMedia } = await admin
+  if (!devicesResult.data) {
+    return {
+      error: "QUERY_FAILED",
+      issues: [
+        {
+          source: "devices",
+          code: "EMPTY_RESPONSE",
+          message: "The devices query returned no payload.",
+          hint: "Verify the Supabase service-role key and PostgREST availability.",
+        },
+      ],
+    };
+  }
+
+  const now = Date.now();
+  const devices: StandeeDevice[] = await Promise.all(
+    devicesResult.data.map(async (d) => {
+      const heartbeat = lastHeartbeatAt(d);
+      const lastSeen = heartbeat ? new Date(heartbeat).getTime() : 0;
+      const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && d.status === "active";
+
+      let state: "unpaired" | "idle" | "playing" | "paused" | "offline" = "offline";
+      if (d.status === "pending") state = "unpaired";
+      else if (!isOnline) state = "offline";
+      else if (d.paused) state = "paused";
+      else if (d.kiosk_active) state = "playing";
+      else state = "idle";
+
+      const hw = (d.hardware_info as Record<string, unknown>) || {};
+      const resolution = (hw.resolution as string) || "1920x1080 (FHD)";
+      const platform = (d.os === "windows" ? "windows" : "android") as "windows" | "android";
+      const currentAd = d.current_item
+        ? typeof d.current_item === "object"
+          ? (d.current_item as Record<string, unknown>).title
+          : String(d.current_item)
+        : undefined;
+
+      return {
+        id: d.id,
+        org_id: d.org_id,
+        name: d.name,
+        platform,
+        resolution,
+        status: d.status as any,
+        state,
+        paused: d.paused,
+        kiosk_active: d.kiosk_active,
+        kiosk_desired: d.kiosk_desired,
+        orientation: normalizeDeviceOrientation(d.orientation),
+        is_muted: d.is_muted !== false,
+        last_seen_at: d.last_seen_at,
+        last_heartbeat_at: d.last_heartbeat_at,
+        app_version: d.app_version || "1.0.0",
+        ip_address: hw.ip as string | undefined,
+        current_ad_title: currentAd as string | undefined,
+        snapshot_url: await resolveSnapshotUrl(d.snapshot_storage_path),
+        snapshot_captured_at: d.snapshot_captured_at,
+        created_at: d.created_at,
+        client_name: org.name,
+      };
+    })
+  );
+
+  // Playlists are fetched independently from devices. A missing playlist table
+  // or broken join must never hide paired screens.
+  const playlistsResult = await admin
+    .from("playlists")
+    .select("*")
+    .eq("org_id", orgId);
+  if (playlistsResult.error) {
+    issues.push(toQueryIssue("playlists", playlistsResult.error));
+  }
+
+  // Media assets are also independent of the device query.
+  const mediaResult = await admin
     .from("media_assets")
-    .select("id, org_id, type, title, storage_path, url, width, height, size_bytes, duration_ms, created_at")
+    .select("*")
     .eq("org_id", orgId)
     .is("deleted_at", null)
     .order("created_at", { ascending: true });
+  if (mediaResult.error) {
+    issues.push(toQueryIssue("media_assets", mediaResult.error));
+  }
 
   const mediaItems: MediaItem[] = await Promise.all(
-    (rawMedia || []).map(async (m, idx) => {
+    (mediaResult.data ?? []).map(async (m, idx) => {
       let resolvedUrl = m.url || "";
       if (m.storage_path) {
         try {
@@ -414,6 +540,7 @@ export async function getClientPortalData(userId: string) {
     clientOrg,
     devices,
     mediaItems,
+    issues,
   };
 }
 
@@ -459,13 +586,18 @@ export async function generatePairingCodeForClient(orgId: string, deviceName?: s
 
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString(); // 10 minutes
 
-  await admin.from("pairing_codes").insert({
+  const { error: codeError } = await admin.from("pairing_codes").insert({
     org_id: orgId,
     device_id: newDevice.id,
     code_hash: codeHash,
     expires_at: expiresAt,
     attempts: 0,
   });
+  if (codeError) {
+    return {
+      error: `Device created, but the pairing code could not be stored: ${codeError.message}`,
+    };
+  }
 
   return {
     success: true,
@@ -524,17 +656,22 @@ export async function logAuditEvent(params: {
 /**
  * Super Admin: Get all audit logs
  */
-export async function getAdminAuditLogs(limit: number = 200): Promise<AuditEvent[]> {
+export async function getAdminAuditLogs(limit: number = 200): Promise<{
+  logs: AuditEvent[];
+  issues: QueryIssue[];
+}> {
   const admin = createAdminClient();
-  const { data: rows } = await admin
+  const result = await admin
     .from("audit_log")
     .select("*")
     .order("created_at", { ascending: false })
     .limit(limit);
 
-  if (!rows) return [];
+  const issues: QueryIssue[] = result.error
+    ? [toQueryIssue("admin.audit_log", result.error)]
+    : [];
 
-  return rows.map((r) => {
+  const logs: AuditEvent[] = (result.data ?? []).map((r) => {
     const rawMeta = (r.metadata as Record<string, unknown>) || {};
     const rawActor = ((rawMeta.actor_email as string) || "").toLowerCase();
     const isAdminActor =
@@ -572,4 +709,6 @@ export async function getAdminAuditLogs(limit: number = 200): Promise<AuditEvent
       created_at: r.created_at,
     };
   });
+
+  return { logs, issues };
 }

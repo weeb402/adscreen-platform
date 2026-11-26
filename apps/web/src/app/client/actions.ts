@@ -22,16 +22,23 @@ export async function generatePairingCodeAction(deviceName?: string) {
 
   if (!user) return { error: "Authentication required." };
 
-  const { data: member } = await supabase
+  const { data: member, error: memberError } = await supabase
     .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .maybeSingle();
 
+  if (memberError) {
+    return { error: `Organization lookup failed: ${memberError.message}` };
+  }
   if (!member) return { error: "Organization not found." };
 
   const res = await generatePairingCodeForClient(member.org_id, deviceName);
   if (res.error) return { error: res.error };
+
+  // The pending screen row is created before the physical standee claims the
+  // code, so make it visible in the portal immediately.
+  revalidatePath("/client");
 
   await logAuditEvent({
     orgId: member.org_id,
@@ -58,23 +65,30 @@ export async function deleteClientMediaAction(mediaId: string) {
 
   if (!user) return { error: "Authentication required." };
 
-  const { data: member } = await supabase
+  const { data: member, error: memberError } = await supabase
     .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .maybeSingle();
 
+  if (memberError) {
+    return { error: `Organization lookup failed: ${memberError.message}` };
+  }
   if (!member) return { error: "Organization not found." };
 
   const admin = createAdminClient();
 
   // Verify ownership (IDOR check)
-  const { data: asset } = await admin
+  const { data: asset, error: assetError } = await admin
     .from("media_assets")
     .select("id, org_id, storage_path")
     .eq("id", mediaId)
     .eq("org_id", member.org_id)
     .maybeSingle();
+
+  if (assetError) {
+    return { error: `Could not verify media ownership: ${assetError.message}` };
+  }
 
   if (!asset) {
     return { error: "Media item not found or permission denied." };
@@ -134,22 +148,29 @@ export async function updateMediaDurationAction(mediaId: string, durationSec: nu
 
   if (!user) return { error: "Authentication required." };
 
-  const { data: member } = await supabase
+  const { data: member, error: memberError } = await supabase
     .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .maybeSingle();
 
+  if (memberError) {
+    return { error: `Organization lookup failed: ${memberError.message}` };
+  }
   if (!member) return { error: "Organization not found." };
 
   const cleanDuration = Math.min(60, Math.max(5, durationSec));
   const admin = createAdminClient();
 
-  await admin
+  const { error: durationError } = await admin
     .from("media_assets")
     .update({ duration_ms: cleanDuration * 1000 })
     .eq("id", mediaId)
     .eq("org_id", member.org_id);
+
+  if (durationError) {
+    return { error: `Could not update the ad duration: ${durationError.message}` };
+  }
 
   return { success: true, durationSec: cleanDuration };
 }
@@ -176,12 +197,15 @@ export async function controlClientPlaybackAction(
 
   if (!user) return { error: "Authentication required." };
 
-  const { data: member } = await supabase
+  const { data: member, error: memberError } = await supabase
     .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .maybeSingle();
 
+  if (memberError) {
+    return { error: `Organization lookup failed: ${memberError.message}` };
+  }
   if (!member) return { error: "Organization not found." };
 
   const account = await getOrganizationQuota(member.org_id);
@@ -196,12 +220,15 @@ export async function controlClientPlaybackAction(
 
   const admin = createAdminClient();
 
-  const { data: validDevices } = await admin
+  const { data: validDevices, error: validDevicesError } = await admin
     .from("devices")
     .select("id, name")
     .eq("org_id", member.org_id)
     .in("id", uniqueDeviceIds);
 
+  if (validDevicesError) {
+    return { error: `Screen lookup failed: ${validDevicesError.message}` };
+  }
   if (!validDevices || validDevices.length === 0) {
     return { error: "No valid screens found for your account." };
   }
@@ -313,12 +340,15 @@ export async function updateClientDeviceDisplayAction(
 
   if (!user) return { error: "Authentication required." };
 
-  const { data: member } = await supabase
+  const { data: member, error: memberError } = await supabase
     .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .maybeSingle();
 
+  if (memberError) {
+    return { error: `Organization lookup failed: ${memberError.message}` };
+  }
   if (!member) return { error: "Organization not found." };
 
   const account = await getOrganizationQuota(member.org_id);
@@ -342,13 +372,16 @@ export async function updateClientDeviceDisplayAction(
   }
 
   const admin = createAdminClient();
-  const { data: device } = await admin
+  const { data: device, error: deviceError } = await admin
     .from("devices")
     .select("id, name")
     .eq("id", deviceId)
     .eq("org_id", member.org_id)
     .maybeSingle();
 
+  if (deviceError) {
+    return { error: `Screen lookup failed: ${deviceError.message}` };
+  }
   if (!device) return { error: "No valid screen found for your account." };
 
   const nowIso = new Date().toISOString();
@@ -397,11 +430,14 @@ export async function savePerScreenAssignmentsAction(assignments: DifferentAssig
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: "Authentication required." };
 
-  const { data: member } = await supabase
+  const { data: member, error: memberError } = await supabase
     .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .maybeSingle();
+  if (memberError) {
+    return { error: `Organization lookup failed: ${memberError.message}` };
+  }
   if (!member) return { error: "Organization not found." };
 
   const account = await getOrganizationQuota(member.org_id);
@@ -413,11 +449,14 @@ export async function savePerScreenAssignmentsAction(assignments: DifferentAssig
   if (deviceIds.length === 0) return { error: "No screen assignments provided." };
 
   const admin = createAdminClient();
-  const { data: validDevices } = await admin
+  const { data: validDevices, error: validDevicesError } = await admin
     .from("devices")
     .select("id")
     .eq("org_id", member.org_id)
     .in("id", deviceIds);
+  if (validDevicesError) {
+    return { error: `Screen lookup failed: ${validDevicesError.message}` };
+  }
   const validSet = new Set((validDevices ?? []).map((d) => d.id));
   const filtered: Record<string, string[]> = {};
   for (const [id, mediaIds] of Object.entries(assignments)) {
@@ -478,22 +517,28 @@ export async function getClientScreenSummariesAction(deviceIds: string[]) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: "Authentication required." };
 
-  const { data: member } = await supabase
+  const { data: member, error: memberError } = await supabase
     .from("org_members")
     .select("org_id")
     .eq("user_id", user.id)
     .maybeSingle();
+  if (memberError) {
+    return { error: `Organization lookup failed: ${memberError.message}` };
+  }
   if (!member) return { error: "Organization not found." };
 
   const ids = Array.from(new Set((deviceIds || []).filter(Boolean)));
   if (ids.length === 0) return { summaries: {} };
 
   const admin = createAdminClient();
-  const { data: validDevices } = await admin
+  const { data: validDevices, error: validDevicesError } = await admin
     .from("devices")
     .select("id")
     .eq("org_id", member.org_id)
     .in("id", ids);
+  if (validDevicesError) {
+    return { error: `Screen lookup failed: ${validDevicesError.message}` };
+  }
   const validIds = (validDevices ?? []).map((d) => d.id);
   const summaries = await getScreenPlaylistSummaries(member.org_id, validIds);
   return { summaries };
