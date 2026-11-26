@@ -28,6 +28,10 @@ const baseUrl = (
   process.env.NEXT_PUBLIC_SITE_URL || "https://adscreen-web.vercel.app"
 ).replace(/\/$/, "");
 
+// QA build published alongside the rebuilt historical archive so testers can
+// switch between every unpinned APK from the same downloads page.
+const QA_TEST_VERSION = "1.4.0-test";
+
 function absoluteUrl(url) {
   return /^https?:\/\//i.test(url) ? url : `${baseUrl}${url}`;
 }
@@ -96,6 +100,12 @@ const releases = ANDROID_RELEASES.map((release) => ({
   filterTags: release.filterTags,
   ...(release.installNote ? { installNote: release.installNote } : {}),
 }));
+
+if (!releases.some((release) => release.version === QA_TEST_VERSION)) {
+  throw new Error(
+    `v${QA_TEST_VERSION} must be listed in the downloadable releases array`
+  );
+}
 
 const manifest = {
   releasedAt,

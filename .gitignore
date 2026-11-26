@@ -23,6 +23,7 @@ keystore.properties
 # Large binaries that must be hosted outside the repository
 **/public/downloads/*.zip
 backup/
+backups/
 
 # Node / Web
 node_modules/

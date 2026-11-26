@@ -1,5 +1,5 @@
 {
-    "releasedAt": "2026-11-18T00:00:00.000Z",
+    "releasedAt": "2026-11-26T00:00:00.000Z",
     "versionCode": 0,
     "version": "0.0.0-disabled",
     "android": {
@@ -14,10 +14,36 @@
     "release": null,
     "releases": [
         {
+            "version": "1.4.0-test",
+            "versionCode": 12,
+            "releaseDate": "2026-11-26",
+            "badge": "Latest • Recommended",
+            "buildType": "Debug",
+            "bestFor": "Multi-version QA teams validating unpinned playback on current player hardware without OTA or Lock Task interference.",
+            "highlights": [
+                "Unpinned QA build with every OTA update entry point and screen-pinning helper short-circuited by compile-safe early returns.",
+                "Matches the prepared app-debug.apk and adscreen-player-latest.apk payload so all test screens start from one known baseline.",
+                "Published alongside rebuilt v1.2.0-v1.3.5 debug archives for side-by-side compatibility and playback testing."
+            ],
+            "improvementsOverPrevious": [
+                "Removes silent OTA and Lock Task behavior that could interrupt manual version switching during QA.",
+                "Keeps the historical release archive downloadable while server-side OTA dispatch remains paused."
+            ],
+            "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.4.0-test.apk",
+            "sizeBytes": 3957754,
+            "sha256": "d3a0895409fde6bbc5c1d8e64b07ad28ebc35fbcc86ba72bc078d1ee9e274f03",
+            "downloadAvailable": true,
+            "filterTags": [
+                "latest",
+                "sync"
+            ],
+            "installNote": "Debug build for QA only. OTA updates and screen pinning are intentionally disabled; do not deploy to production panels."
+        },
+        {
             "version": "1.3.5",
             "versionCode": 11,
             "releaseDate": "2026-11-18",
-            "badge": "Latest • Recommended",
+            "badge": "Stable",
             "buildType": "Signed Release (R8 Hardened)",
             "bestFor": "Android 7.0+ (API 24) standees that need reliable 500 MB on-device caching, 1 GB cloud quota enforcement, in-app manual/tutorial access, and the v1.3.4 transfer reliability fixes.",
             "highlights": [
@@ -33,8 +59,8 @@
                 "Adds clear upload/quota limits and a complete manual/tutorial flow so operators can self-serve setup and troubleshooting."
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.3.5.apk",
-            "sizeBytes": 3957754,
-            "sha256": "d3a0895409fde6bbc5c1d8e64b07ad28ebc35fbcc86ba72bc078d1ee9e274f03",
+            "sizeBytes": 16375532,
+            "sha256": "fefe7e642efe8f0fffca142cdcd9d7e35d8cc1f3555cc46bffd89b42a91a8fbc",
             "downloadAvailable": true,
             "filterTags": [
                 "latest",
@@ -65,8 +91,8 @@
                 "Gives on-site staff a documented, per-device PIN and PBKDF2 recovery escape hatch with an auditable event trail."
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.3.4.apk",
-            "sizeBytes": 3875776,
-            "sha256": "3471fc9ad01d061d7ae5eb4e6b9e718eaeba681ace39d3d8e264f41fdbb8041f",
+            "sizeBytes": 15523505,
+            "sha256": "4d9c07f3c783e9091369465ecddf5b67a06a7a64cdb81bf7e251d9f43b57394d",
             "downloadAvailable": true,
             "filterTags": [
                 "ota",
@@ -95,8 +121,8 @@
                 "Keeps panels online automatically after power cuts even when Wi-Fi boots disabled or a saved network is marked down."
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.3.3.apk",
-            "sizeBytes": 3859196,
-            "sha256": "40a1b225f620df85902cb27cfd213d658729e74024cdb11e6ec1cfddb1c8d8d4",
+            "sizeBytes": 15490474,
+            "sha256": "3659a29f5f41dea57c17c58f868185b8aac9542426638a35591f5e767ce03c01",
             "downloadAvailable": true,
             "filterTags": [
                 "latest",
@@ -125,8 +151,8 @@
                 "Adds locked-boot and vendor quickboot launch paths, cutting time-to-playback after a cold boot."
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.3.2.apk",
-            "sizeBytes": 3842732,
-            "sha256": "fc579daeddfac31dd405db9961fcff0b067bccb193a0b2b0405c3b0f0a327d32",
+            "sizeBytes": 15441183,
+            "sha256": "68fe16ca828e8ef36afdcfeb7b76d2497c35986f7eec1370225ede31e73b25eb",
             "downloadAvailable": true,
             "filterTags": [
                 "latest",
@@ -154,8 +180,8 @@
                 "Keeps the v1.3.0 silent OTA, R8 hardening, and kiosk foundation unchanged."
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.3.1.apk",
-            "sizeBytes": 3842592,
-            "sha256": "e6702a4ab8edcc9976fa3e804d9faa33726a0ac59a04d2fdf8174aab97c9558d",
+            "sizeBytes": 15441051,
+            "sha256": "08864a8d85dd3e44498eec63bf8dc1c7381a96773c0b9d5a795cce05b17a7e5c",
             "downloadAvailable": true,
             "filterTags": [
                 "ota",
@@ -184,8 +210,8 @@
                 "Survives crashes and blocks local tampering, unlike earlier debug builds."
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.3.0.apk",
-            "sizeBytes": 3842588,
-            "sha256": "d7c6ae46e4bf8d4d73823f90d57cb228cb7833f5f63931da31f09dd8da138667",
+            "sizeBytes": 15424667,
+            "sha256": "18538c9f7f5bb1ec9b26ccf49b07a0ecd2bfe666101834fd629323a4e03655dc",
             "downloadAvailable": true,
             "filterTags": [
                 "ota"
@@ -212,7 +238,7 @@
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.2.2.apk",
             "sizeBytes": 14522568,
-            "sha256": "d94e73f6290d35669f7fc8cbaad92c65dabf4507c62e3bffc78af1d36d691ad5",
+            "sha256": "ee0406261ea5fec6c89bcc54dd3a5459c9549351017107b88c01bc9e9b558d10",
             "downloadAvailable": true,
             "filterTags": [
                 "sync",
@@ -240,7 +266,7 @@
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.2.1.apk",
             "sizeBytes": 14522568,
-            "sha256": "8e7348a5d0e9eb834f34e07c0feada78566423c542d37658d5a553a583557ea2",
+            "sha256": "a6a5070cf86b43aa0a04ebd6bcdeb80e69ab37bc074e82ff3dc43429cf1e21f1",
             "downloadAvailable": true,
             "filterTags": [
                 "legacy"
@@ -266,7 +292,7 @@
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.2.0.apk",
             "sizeBytes": 14521988,
-            "sha256": "0740f6448c72105efb89c4b499373b61e304bd3f1100dbfd11f8cec4e70249ba",
+            "sha256": "adc2ab335095ee16e5a4c381f0cdaf815d86f82951cf6c7ad0929c1048eff583",
             "downloadAvailable": true,
             "filterTags": [
                 "legacy"
