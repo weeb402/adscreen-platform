@@ -31,7 +31,15 @@ object MediaCacheManager {
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
-        .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.CLEARTEXT))
+        // COMPATIBLE_TLS keeps Android 7.0/7.1 showroom boards on TLS 1.2 while
+        // sharing the same client config across API, media download, and OTA paths.
+        .connectionSpecs(
+            listOf(
+                ConnectionSpec.MODERN_TLS,
+                ConnectionSpec.COMPATIBLE_TLS,
+                ConnectionSpec.CLEARTEXT
+            )
+        )
         .build()
 
     @Volatile

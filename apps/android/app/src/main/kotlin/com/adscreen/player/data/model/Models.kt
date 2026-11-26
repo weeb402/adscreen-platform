@@ -72,6 +72,7 @@ data class HeartbeatRequest(
     @SerialName("kiosk_active") val kioskActive: Boolean,
     @SerialName("current_item") val currentItem: String? = null,
     @SerialName("storage_free_bytes") val storageFreeBytes: Long = 0L,
+    @SerialName("playback_state") val playbackState: String = "idle",
     @SerialName("hardware_info") val hardwareInfo: Map<String, String> = emptyMap()
 )
 

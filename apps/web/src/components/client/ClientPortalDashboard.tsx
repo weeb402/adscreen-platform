@@ -1068,8 +1068,12 @@ export function ClientPortalDashboard({
                           className={`font-bold capitalize ${
                             screen.state === "playing"
                               ? "text-green-400"
+                              : screen.state === "syncing"
+                              ? "text-blue-400"
                               : screen.state === "paused"
                               ? "text-amber-400"
+                              : screen.state === "error"
+                              ? "text-red-400"
                               : "text-neutral-400"
                           }`}
                         >

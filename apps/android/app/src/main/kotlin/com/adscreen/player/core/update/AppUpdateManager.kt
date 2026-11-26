@@ -1,5 +1,6 @@
 package com.adscreen.player.core.update
 
+import com.adscreen.player.data.cache.MediaCacheManager
 import com.adscreen.player.data.model.LatestManifest
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -7,7 +8,6 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 /**
  * A newer release advertised by the public latest.json manifest.
@@ -30,10 +30,7 @@ data class AvailableUpdate(
  */
 class AppUpdateManager(
     private val cacheDir: File,
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val httpClient: OkHttpClient = MediaCacheManager.createHttpClient()
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 

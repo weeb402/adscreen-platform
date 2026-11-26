@@ -3,12 +3,100 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyDeviceToken, deviceAuthErrorPayload } from "@/lib/device/auth";
 import {
   buildManifestEtag,
+  normalizeOrientation,
   resolveManifestForDevice,
-  signManifestItems,
   toEpochMs,
+  type Manifest,
+  type ManifestItem,
 } from "@/lib/player/manifest";
+import {
+  getSyncMetaFromHardwareInfo,
+  getTickerFromHardwareInfo,
+} from "@/lib/media/client-ads";
+import { getStorageProvider } from "@/lib/storage/provider";
 
 export const dynamic = "force-dynamic";
+
+type PlaylistItemRow = {
+  id: string;
+  media_id: string;
+  position: number;
+  duration_seconds: number | null;
+  fit: string | null;
+  transition: string | null;
+  media_assets:
+    | {
+        id: string;
+        type: string | null;
+        title: string | null;
+        storage_path: string | null;
+        mime_type: string | null;
+        size_bytes: number | null;
+        sha256: string | null;
+        duration_ms: number | null;
+        url: string | null;
+        instagram_url: string | null;
+        deleted_at: string | null;
+      }
+    | {
+        id: string;
+        type: string | null;
+        title: string | null;
+        storage_path: string | null;
+        mime_type: string | null;
+        size_bytes: number | null;
+        sha256: string | null;
+        duration_ms: number | null;
+        url: string | null;
+        instagram_url: string | null;
+        deleted_at: string | null;
+      }[]
+    | null;
+};
+
+function normalizeAsset(
+  asset: PlaylistItemRow["media_assets"]
+): Exclude<PlaylistItemRow["media_assets"], any[] | null> | null {
+  if (!asset) return null;
+  return Array.isArray(asset) ? asset[0] ?? null : asset;
+}
+
+function encodePathForUrl(path: string): string {
+  // Preserve path separators while URL-encoding each segment (spaces => %20).
+  return path
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
+async function buildDownloadUrl(
+  storagePath: string | null | undefined,
+  existingUrl: string | null | undefined
+): Promise<string | null> {
+  const currentUrl = typeof existingUrl === "string" ? existingUrl.trim() : "";
+  if (currentUrl) return currentUrl;
+  if (!storagePath) return null;
+
+  const storage = getStorageProvider();
+  const publicUrl = storage.getPublicDownloadUrl(storagePath);
+  if (publicUrl) return publicUrl;
+
+  try {
+    return await storage.getSignedDownloadUrl(storagePath, 7 * 24 * 3600);
+  } catch (err) {
+    console.warn(
+      `Failed to sign device manifest media storage_path=${storagePath}:`,
+      err
+    );
+    // Fallback: build a direct storage URL from the configured Supabase public base
+    // only when a public base is known; otherwise keep null so the item is not faked.
+    const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
+    if (supabaseUrl) {
+      return `${supabaseUrl}/storage/v1/object/public/media/${encodePathForUrl(storagePath)}`;
+    }
+    return null;
+  }
+}
 
 export async function GET(request: NextRequest) {
   const auth = await verifyDeviceToken(request);
@@ -21,32 +109,189 @@ export async function GET(request: NextRequest) {
   const { device } = auth;
   const supabase = createAdminClient();
 
-  let resolved;
-  try {
-    resolved = await resolveManifestForDevice(device.id, device.org_id);
-  } catch (err) {
+  const { data: deviceRow, error: deviceError } = await supabase
+    .from("devices")
+    .select("id, org_id, name, hardware_info, orientation, is_muted, paused, kiosk_desired, status")
+    .eq("id", device.id)
+    .eq("org_id", device.org_id)
+    .maybeSingle();
+
+  if (deviceError) {
     return NextResponse.json(
       {
         error: {
           code: "RESOLVER_ERROR",
-          message: err instanceof Error ? err.message : "Failed to resolve manifest",
+          message: deviceError.message || "Failed to load device",
         },
       },
       { status: 500 }
     );
   }
 
-  const { manifest, syncMeta, ticker } = resolved;
+  if (!deviceRow) {
+    return NextResponse.json(
+      { error: { code: "DEVICE_NOT_FOUND", message: "Device not found" } },
+      { status: 404 }
+    );
+  }
 
-  if (manifest.error) {
-    const code = manifest.error.code || "MANIFEST_ERROR";
-    const status =
-      code === "DEVICE_NOT_FOUND"
-        ? 404
-        : code === "DEVICE_INACTIVE"
-          ? 403
-          : 400;
-    return NextResponse.json({ error: manifest.error }, { status });
+  if (deviceRow.status && deviceRow.status !== "active") {
+    return NextResponse.json(
+      { error: { code: "DEVICE_INACTIVE", message: "Device is not active" } },
+      { status: 403 }
+    );
+  }
+
+  const syncMeta = getSyncMetaFromHardwareInfo(deviceRow.hardware_info);
+  const ticker = getTickerFromHardwareInfo(deviceRow.hardware_info);
+
+  // Query the exact synced-group assignment table used by /client.
+  const { data: fallback, error: fallbackError } = await supabase
+    .from("device_fallback_playlists")
+    .select("playlist_id")
+    .eq("device_id", device.id)
+    .maybeSingle();
+
+  if (fallbackError) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "RESOLVER_ERROR",
+          message: fallbackError.message || "Failed to resolve assignment",
+        },
+      },
+      { status: 500 }
+    );
+  }
+
+  const playlistId =
+    typeof fallback?.playlist_id === "string" ? fallback.playlist_id : null;
+
+  let manifest: Manifest;
+
+  if (playlistId) {
+    let items: ManifestItem[] = [];
+    if (!deviceRow.paused) {
+      const { data: playlistItems, error: itemsError } = await supabase
+        .from("playlist_items")
+        .select(
+          "id, media_id, position, duration_seconds, fit, transition, media_assets(id, type, title, storage_path, mime_type, size_bytes, sha256, duration_ms, url, instagram_url, deleted_at)"
+        )
+        .eq("playlist_id", playlistId)
+        .order("position", { ascending: true });
+
+      if (itemsError) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "RESOLVER_ERROR",
+              message: itemsError.message || "Failed to load playlist items",
+            },
+          },
+          { status: 500 }
+        );
+      }
+
+      const rows = (playlistItems ?? []) as PlaylistItemRow[];
+      const built = await Promise.all(
+        rows.map(async (row, index) => {
+          const asset = normalizeAsset(row.media_assets);
+          if (!asset) return null;
+          if (asset.deleted_at) return null;
+
+          // Do NOT skip items when sha256 is NULL or rights_confirmed is false.
+          const existingUrl =
+            typeof asset.url === "string" ? asset.url.trim() : "";
+          const storagePath =
+            typeof asset.storage_path === "string" ? asset.storage_path : null;
+          const url = await buildDownloadUrl(storagePath, existingUrl || null);
+
+          const durationSeconds =
+            typeof row.duration_seconds === "number" && row.duration_seconds > 0
+              ? Math.round(row.duration_seconds)
+              : typeof asset.duration_ms === "number" && asset.duration_ms > 0
+                ? Math.max(1, Math.round(asset.duration_ms / 1000))
+                : 10;
+
+          const item: ManifestItem = {
+            id: row.id,
+            media_id: asset.id || row.media_id,
+            type: asset.type ?? "image",
+            title: asset.title ?? "Ad",
+            storage_path: storagePath,
+            mime_type: asset.mime_type,
+            size_bytes: asset.size_bytes,
+            sha256: asset.sha256 ?? null,
+            duration_ms: durationSeconds * 1000,
+            duration_seconds: durationSeconds,
+            fit_mode: row.fit === "cover" ? "cover" : "contain",
+            order_index:
+              typeof row.position === "number" ? row.position : index,
+            transition: row.transition ?? "fade",
+            url,
+            instagram_url: asset.instagram_url ?? null,
+            state: "playing",
+          };
+          return item;
+        })
+      );
+
+      items = built.filter((item): item is ManifestItem => Boolean(item));
+    }
+
+    manifest = {
+      device_id: device.id,
+      org_id: device.org_id,
+      campaign_id: null,
+      playlist_id: playlistId,
+      paused: Boolean(deviceRow.paused),
+      orientation: normalizeOrientation(deviceRow.orientation),
+      is_muted: deviceRow.is_muted !== false,
+      kiosk_desired: deviceRow.kiosk_desired !== false,
+      items,
+    };
+  } else {
+    // No direct fallback assignment; preserve campaign/legacy resolution.
+    let resolved;
+    try {
+      resolved = await resolveManifestForDevice(device.id, device.org_id);
+    } catch (err) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "RESOLVER_ERROR",
+            message: err instanceof Error ? err.message : "Failed to resolve manifest",
+          },
+        },
+        { status: 500 }
+      );
+    }
+
+    if (resolved.manifest.error) {
+      const code = resolved.manifest.error.code || "MANIFEST_ERROR";
+      const status =
+        code === "DEVICE_NOT_FOUND"
+          ? 404
+          : code === "DEVICE_INACTIVE"
+            ? 403
+            : 400;
+      return NextResponse.json({ error: resolved.manifest.error }, { status });
+    }
+
+    const resolvedItems = await Promise.all(
+      (resolved.manifest.items || []).map(async (item) => {
+        const existingUrl = typeof item.url === "string" ? item.url.trim() : "";
+        const storagePath =
+          typeof item.storage_path === "string" ? item.storage_path : null;
+        const url = await buildDownloadUrl(storagePath, existingUrl || null);
+        return { ...item, url, state: "playing" } as ManifestItem;
+      })
+    );
+
+    manifest = {
+      ...resolved.manifest,
+      items: resolvedItems,
+    };
   }
 
   if (manifest.device_id && manifest.device_id !== device.id) {
@@ -73,10 +318,9 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const items = await signManifestItems(manifest.items || []);
   const responseManifest = {
     ...manifest,
-    items,
+    items: manifest.items ?? [],
     state: manifest.paused ? "paused" : "playing",
     server_now_ms: Date.now(),
     sync_group_id: syncMeta.syncGroupId,

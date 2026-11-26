@@ -1,5 +1,6 @@
 package com.adscreen.player.data.api
 
+import com.adscreen.player.data.cache.MediaCacheManager
 import com.adscreen.player.data.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,7 +11,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.concurrent.TimeUnit
 
 /**
  * Thrown when the backend rejects a device credential with HTTP 401. This
@@ -27,10 +27,7 @@ class PinVerificationException(
 ) : Exception(message)
 
 class DeviceApiClient(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = MediaCacheManager.createHttpClient()
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()

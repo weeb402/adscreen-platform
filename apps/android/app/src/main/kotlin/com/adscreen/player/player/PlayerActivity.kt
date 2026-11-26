@@ -1424,6 +1424,7 @@ class PlayerActivity : ComponentActivity() {
                     val totalFiles = downloadItems.size
                     var failedDownloads = 0
                     var lastDownloadError: String? = null
+                    var earlyPlaybackStarted = false
 
                     if (totalFiles > 0) {
                         publishTransfer(
@@ -1460,35 +1461,59 @@ class PlayerActivity : ComponentActivity() {
                             )
                         )
 
-                        val result = cacheManager.downloadAssetWithProgress(
-                            downloadUrl = url,
-                            expectedSha256 = item.sha256,
-                            mediaId = item.mediaId,
-                            expectedSizeBytes = expectedSize
-                        ) { downloaded, total ->
-                            val percent = if (total > 0L) {
-                                ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                            } else {
-                                0
-                            }
-                            publishTransfer(
-                                MediaTransferStatus(
-                                    active = true,
-                                    fileIndex = index + 1,
-                                    totalFiles = totalFiles,
-                                    fileName = label,
-                                    percent = percent,
-                                    downloadedBytes = downloaded,
-                                    totalBytes = total,
-                                    statusMessage = "Downloading.",
-                                    warningMessage = playlistWarning
+                        try {
+                            val result = cacheManager.downloadAssetWithProgress(
+                                downloadUrl = url,
+                                expectedSha256 = item.sha256,
+                                mediaId = item.mediaId,
+                                expectedSizeBytes = expectedSize
+                            ) { downloaded, total ->
+                                val percent = if (total > 0L) {
+                                    ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                } else {
+                                    0
+                                }
+                                publishTransfer(
+                                    MediaTransferStatus(
+                                        active = true,
+                                        fileIndex = index + 1,
+                                        totalFiles = totalFiles,
+                                        fileName = label,
+                                        percent = percent,
+                                        downloadedBytes = downloaded,
+                                        totalBytes = total,
+                                        statusMessage = "Downloading.",
+                                        warningMessage = playlistWarning
+                                    )
                                 )
-                            )
-                        }
+                            }
 
-                        if (result.file == null) {
+                            if (result.file == null) {
+                                failedDownloads += 1
+                                lastDownloadError = result.errorMessage ?: "Download failed"
+                            } else if (!earlyPlaybackStarted) {
+                                // Start playing the first downloaded item immediately;
+                                // continue downloading remaining items in the background.
+                                val playableNow = playableItems(manifest)
+                                if (playableNow.isNotEmpty()) {
+                                    earlyPlaybackStarted = true
+                                    withContext(Dispatchers.Main) {
+                                        if (activePlaylist.isEmpty()) {
+                                            activePlaylist.clear()
+                                            activePlaylist.addAll(playableNow)
+                                            applySyncAlignment(manifest, playableNow)
+                                            isPausedState.value = manifest.paused
+                                            updateTickerFromManifest(manifest)
+                                            applyDisplaySettings(manifest)
+                                            manifestStatus.value = null
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (e: Exception) {
                             failedDownloads += 1
-                            lastDownloadError = result.errorMessage ?: "Download failed"
+                            lastDownloadError = e.message ?: "Download failed"
+                            Log.w(TAG, "Isolated media download failure for ${item.mediaId}: ${e.message}", e)
                         }
                     }
 
@@ -1615,6 +1640,23 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun computePlaybackState(): String {
+        val transfer = transferStatus.value
+        val hasPlayableItem = activePlaylist.getOrNull(currentItemIndex.intValue) != null
+        val transferActive = transfer?.active == true
+        val hasError = !transfer?.errorMessage.isNullOrBlank() ||
+            (manifestStatus.value?.startsWith("Download failed") == true) ||
+            (manifestStatus.value?.startsWith("Decoding media") == true)
+
+        return when {
+            isPausedState.value -> "idle"
+            hasPlayableItem -> "playing"
+            transferActive -> "syncing"
+            hasError -> "error"
+            else -> "idle"
+        }
+    }
+
     private fun startHeartbeatLoop() {
         if (heartbeatJob?.isActive == true) return
         heartbeatJob = lifecycleScope.launch(Dispatchers.IO) {
@@ -1630,12 +1672,14 @@ class PlayerActivity : ComponentActivity() {
 
                     val currentItemTitle = activePlaylist.getOrNull(currentItemIndex.intValue)?.title
 
+                    val playbackState = withContext(Dispatchers.Main) { computePlaybackState() }
                     val heartbeatReq = HeartbeatRequest(
                         appVersion = BuildConfig.VERSION_NAME,
                         kioskCapability = kioskManager.detectCapability().apiValue,
                         kioskActive = kioskManager.isKioskActive(),
                         currentItem = currentItemTitle,
-                        storageFreeBytes = freeBytes
+                        storageFreeBytes = freeBytes,
+                        playbackState = playbackState
                     )
 
                     val hbResult = apiClient.heartbeat(serverUrl, deviceId, secret, heartbeatReq)
@@ -2027,6 +2071,23 @@ fun PlayerItemView(
                     // but leave small drift alone to avoid stutter.
                     if (offsetMs > 0L && abs(exoPlayer.currentPosition - offsetMs) > SYNC_DRIFT_TOLERANCE_MS) {
                         exoPlayer.seekTo(offsetMs)
+                    }
+                }
+
+                DisposableEffect(exoPlayer, item.id) {
+                    val listener = object : Player.Listener {
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            Log.w(TAG, "ExoPlayer error for ${item.mediaId}, skipping: ${error.errorCodeName}", error)
+                            try {
+                                exoPlayer.stop()
+                            } catch (_: Exception) {
+                            }
+                            finishImpression()
+                        }
+                    }
+                    exoPlayer.addListener(listener)
+                    onDispose {
+                        exoPlayer.removeListener(listener)
                     }
                 }
 

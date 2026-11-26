@@ -437,11 +437,17 @@ export async function getClientPortalData({
       const lastSeen = heartbeat ? new Date(heartbeat).getTime() : 0;
       const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && d.status === "active";
 
-      let state: "unpaired" | "idle" | "playing" | "paused" | "offline" = "offline";
+      const reportedPlaybackState =
+        typeof d.playback_state === "string" ? d.playback_state.trim().toLowerCase() : "";
+      const allowedPlaybackStates = new Set(["idle", "syncing", "playing", "paused", "error"]);
+
+      let state: "unpaired" | "idle" | "syncing" | "playing" | "paused" | "offline" | "error" = "offline";
       if (d.status === "pending") state = "unpaired";
       else if (!isOnline) state = "offline";
       else if (d.paused) state = "paused";
-      else if (d.kiosk_active) state = "playing";
+      else if (allowedPlaybackStates.has(reportedPlaybackState)) {
+        state = reportedPlaybackState as "idle" | "syncing" | "playing" | "paused" | "error";
+      } else if (d.kiosk_active) state = "playing";
       else state = "idle";
 
       const hw = (d.hardware_info as Record<string, unknown>) || {};

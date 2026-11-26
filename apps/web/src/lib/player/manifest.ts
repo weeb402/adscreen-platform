@@ -212,6 +212,12 @@ export async function signManifestItems(items: ManifestItem[]): Promise<Manifest
 
   return Promise.all(
     items.map(async (item) => {
+      const existingUrl =
+        typeof item.url === "string" ? item.url.trim() : "";
+      if (existingUrl) {
+        return { ...item, url: existingUrl, state: "playing" };
+      }
+
       if (!item.storage_path) {
         // External/website assets keep their own URL.
         return { ...item, state: "playing" };
@@ -229,9 +235,6 @@ export async function signManifestItems(items: ManifestItem[]): Promise<Manifest
         );
         return { ...item, url: signedUrl, state: "playing" };
       } catch (err) {
-        if (item.url) {
-          return { ...item, state: "playing" };
-        }
         console.warn(`Failed to sign manifest media ${item.media_id || item.id}:`, err);
         return { ...item, state: item.state ?? "playing" };
       }

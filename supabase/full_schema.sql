@@ -215,6 +215,7 @@ create table if not exists public.devices (
   last_manifest_etag text,
   fcm_token text,
   current_item jsonb,
+  playback_state text not null default 'idle',
   storage_free_bytes bigint,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

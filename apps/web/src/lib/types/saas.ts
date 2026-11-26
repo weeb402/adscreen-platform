@@ -4,7 +4,7 @@ export type ClientStatus = "active" | "suspended" | "expired";
 
 export type PlanStatus = "active" | "trialing" | "past_due" | "suspended";
 
-export type DeviceState = "unpaired" | "idle" | "playing" | "paused" | "offline";
+export type DeviceState = "unpaired" | "idle" | "syncing" | "playing" | "paused" | "offline" | "error";
 
 export type DeviceOrientation = "portrait" | "reverse_portrait" | "landscape";
 

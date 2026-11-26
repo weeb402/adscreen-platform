@@ -33,6 +33,13 @@ export async function POST(request: NextRequest) {
       updatePayload.storage_free_bytes = body.storage_free_bytes;
     }
     if (body.hardware_info) updatePayload.hardware_info = body.hardware_info;
+    if (typeof body.playback_state === "string") {
+      const allowed = new Set(["idle", "syncing", "playing", "error"]);
+      const playbackState = body.playback_state.trim().toLowerCase();
+      if (allowed.has(playbackState)) {
+        updatePayload.playback_state = playbackState;
+      }
+    }
 
     // Return the persisted kiosk_desired value so the client never receives
     // `undefined` (which previously caused accidental kiosk exits).
