@@ -19,19 +19,19 @@
             "releaseDate": "2026-11-26",
             "badge": "Latest • Recommended",
             "buildType": "Debug",
-            "bestFor": "Multi-version QA teams validating unpinned playback on current player hardware without OTA or Lock Task interference.",
+            "bestFor": "Multi-version QA teams validating the P0-hardened, unpinned player on current Android 7.0-16 hardware.",
             "highlights": [
-                "Unpinned QA build with every OTA update entry point and screen-pinning helper short-circuited by compile-safe early returns.",
+                "P0-hardened debug build with every OTA update entry point and screen-pinning helper short-circuited for multi-version testing.",
                 "Matches the prepared app-debug.apk and adscreen-player-latest.apk payload so all test screens start from one known baseline.",
                 "Published alongside rebuilt v1.2.0-v1.3.5 debug archives for side-by-side compatibility and playback testing."
             ],
             "improvementsOverPrevious": [
-                "Removes silent OTA and Lock Task behavior that could interrupt manual version switching during QA.",
+                "Adds the P0 security and enrollment hardening from the current player baseline while keeping OTA and Lock Task behavior paused.",
                 "Keeps the historical release archive downloadable while server-side OTA dispatch remains paused."
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.4.0-test.apk",
-            "sizeBytes": 3957754,
-            "sha256": "d3a0895409fde6bbc5c1d8e64b07ad28ebc35fbcc86ba72bc078d1ee9e274f03",
+            "sizeBytes": 17070021,
+            "sha256": "d12216e8dd950bb0c3f26f8a458aaa583c9e6b9b4ab60704742ac7c525622b57",
             "downloadAvailable": true,
             "filterTags": [
                 "latest",

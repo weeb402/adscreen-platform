@@ -89,10 +89,32 @@ const setupSteps = [
 ];
 
 const requirements = [
-  ANDROID_MIN_VERSION,
-  "2 GB RAM recommended",
-  "200 MB free storage",
+  "Android 7.0-16 (API 24-36) for v1.4.0",
+  "2 GB RAM minimum / 4 GB recommended",
+  "16 GB storage minimum / 32 GB+ recommended",
   "Wi-Fi or Ethernet for first sync",
+];
+
+const compatibilityRows = [
+  {
+    build: "v1.4.0-test / v1.4.0 (Recommended)",
+    android: "Android 7.0 - Android 16 (API 24-36)",
+    minimum: "2 GB RAM / 16 GB Storage / Quad-core ARM",
+    recommended: "4 GB RAM / 32 GB+ Storage / Dual-band Wi-Fi or Ethernet",
+    note: "Includes bundled SSL roots for Android 7.0/7.1 boards.",
+  },
+  {
+    build: "v1.3.0 - v1.3.5",
+    android: "Android 8.0 - Android 15 (API 26-35)",
+    minimum: "2 GB+ RAM / 16 GB+ Storage",
+    recommended: "Use v1.4.0 for current hardware guidance.",
+  },
+  {
+    build: "v1.2.0 - v1.2.2",
+    android: "Android 8.0 - Android 14 (API 26-34)",
+    minimum: "Legacy QA builds",
+    recommended: "Use for compatibility testing only.",
+  },
 ];
 
 export default function DownloadPage() {
@@ -260,6 +282,91 @@ export default function DownloadPage() {
         </section>
 
         <ReleaseArchive />
+
+        <section className="mt-10 rounded-3xl border border-white/10 bg-[#0B1020] p-6 sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="font-headline text-2xl font-black uppercase tracking-tight text-white">
+                Supported Android Versions &amp; Hardware Specifications
+              </h2>
+              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">
+                Match each archived APK to the Android version and hardware class installed on your screen.
+              </p>
+            </div>
+            <span className="rounded-full border border-white/10 bg-black/30 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Compatibility matrix
+            </span>
+          </div>
+
+          <div className="mt-6 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02]">
+            <div className="hidden grid-cols-4 gap-4 border-b border-white/10 bg-black/30 px-4 py-3 text-[10px] font-black uppercase tracking-[0.16em] text-slate-500 md:grid">
+              <span>Build</span>
+              <span>Android versions</span>
+              <span>Minimum hardware</span>
+              <span>Recommended hardware / notes</span>
+            </div>
+            {compatibilityRows.map((row) => (
+              <div
+                key={row.build}
+                className="border-b border-white/10 px-4 py-4 last:border-b-0 md:grid md:grid-cols-4 md:gap-4"
+              >
+                <div>
+                  <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-slate-500 md:hidden">
+                    Build
+                  </span>
+                  <p className="text-sm font-bold text-white">{row.build}</p>
+                </div>
+                <div>
+                  <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-slate-500 md:hidden">
+                    Android versions
+                  </span>
+                  <p className="flex items-start gap-2 text-sm leading-relaxed text-slate-300">
+                    <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#ff5a5c]" />
+                    {row.android}
+                  </p>
+                </div>
+                <div>
+                  <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-slate-500 md:hidden">
+                    Minimum hardware
+                  </span>
+                  <p className="flex items-start gap-2 text-sm leading-relaxed text-slate-300">
+                    <Cpu className="mt-0.5 h-4 w-4 shrink-0 text-[#ff5a5c]" />
+                    {row.minimum}
+                  </p>
+                </div>
+                <div>
+                  <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-slate-500 md:hidden">
+                    Recommended hardware / notes
+                  </span>
+                  <p className="flex items-start gap-2 text-sm leading-relaxed text-slate-300">
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                    {row.recommended}
+                  </p>
+                  {row.note ? (
+                    <p className="mt-2 flex items-start gap-2 text-xs leading-relaxed text-amber-200/80">
+                      <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      {row.note}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-[#D60002]/20 bg-[#D60002]/5 p-4 sm:flex-row sm:items-start">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#D60002]/10 text-[#ff5a5c]">
+              <Monitor className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-xs font-black uppercase tracking-[0.16em] text-red-200">
+                Media &amp; Kiosk Notes
+              </p>
+              <p className="mt-1 text-sm leading-relaxed text-slate-300">
+                1080×1920 Portrait / 1920×1080 Landscape MP4 (H.264) &amp; PNG/JPG/WEBP support. Zero Google accounts are required before Device Owner setup.
+              </p>
+            </div>
+          </div>
+        </section>
 
         <section className="mt-10">
           <TutorialVideoPlayer
