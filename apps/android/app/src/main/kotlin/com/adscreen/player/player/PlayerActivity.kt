@@ -212,6 +212,7 @@ class PlayerActivity : ComponentActivity() {
     private val tickerState = mutableStateOf(TickerConfig())
     /** Visible on the idle "Ready — Waiting for Content" screen. */
     private val manifestStatus = mutableStateOf<String?>(null)
+    private val lastSyncDiagnostic = mutableStateOf("Last sync: waiting to connect…")
 
     // v1.3.4+ media transfer status + verified emergency-recovery panel
     private val transferStatus = mutableStateOf<MediaTransferStatus?>(null)
@@ -417,8 +418,10 @@ class PlayerActivity : ComponentActivity() {
                                     }
                                 } else {
                                     val status by remember { manifestStatus }
+                                    val lastSync by remember { lastSyncDiagnostic }
                                     ReadyWaitingScreen(
                                         status = status,
+                                        lastSync = lastSync,
                                         versionLabel = versionLabel,
                                         deviceLabel = deviceLabel,
                                         transfer = transfer,
@@ -983,7 +986,15 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun publishTransfer(status: MediaTransferStatus) {
-        runOnUiThread { transferStatus.value = status }
+        runOnUiThread {
+            transferStatus.value = status
+            if (status.active && status.totalFiles > 0) {
+                lastSyncDiagnostic.value =
+                    "Downloading ${status.fileIndex}/${status.totalFiles}… ${status.percent}%"
+            } else if (!status.errorMessage.isNullOrBlank()) {
+                lastSyncDiagnostic.value = "Sync error: ${status.errorMessage}"
+            }
+        }
     }
 
     private fun scheduleDownloadRetry() {
@@ -1393,12 +1404,19 @@ class PlayerActivity : ComponentActivity() {
             }
 
             // Sync Manifest
+            withContext(Dispatchers.Main) {
+                lastSyncDiagnostic.value = "Last sync: syncing…"
+            }
             when (val res = apiClient.fetchManifest(serverUrl, deviceId, secret, lastEtag)) {
                 is DeviceApiClient.ManifestResult.Success -> {
                     silentSyncFailureCount = 0
                     val manifest = res.manifest
                     val etag = res.etag
                     localDb.saveCachedManifest(etag, json.encodeToString(manifest))
+                    withContext(Dispatchers.Main) {
+                        lastSyncDiagnostic.value =
+                            "Last sync: ${manifest.items.size} item(s) assigned"
+                    }
 
                     // Download every active video/image into the local cache.
                     // Downloads use HTTP Range resume + byte-size verification,
@@ -1590,6 +1608,15 @@ class PlayerActivity : ComponentActivity() {
                             playable.isEmpty() -> "Decoding media — retrying every 10 seconds"
                             else -> null
                         }
+                        lastSyncDiagnostic.value = when {
+                            manifest.items.isEmpty() -> "Last sync: 0 items assigned"
+                            playable.isEmpty() && failedDownloads > 0 ->
+                                "Sync error: ${lastDownloadError ?: "download failed"}"
+                            playable.isEmpty() -> "Last sync: ${manifest.items.size} item(s) assigned, decoding…"
+                            failedDownloads > 0 ->
+                                "Last sync: ${playable.size} item(s) ready, $failedDownloads failed"
+                            else -> "Last sync: ${playable.size} item(s) ready"
+                        }
 
                         // Respect remote kiosk lock state from the client portal.
                         // The technician override deliberately wins so the
@@ -1618,6 +1645,12 @@ class PlayerActivity : ComponentActivity() {
                             if (current != null && current.warningMessage != warning) {
                                 transferStatus.value = current.copy(warningMessage = warning)
                             }
+                            lastSyncDiagnostic.value =
+                                "Last sync: up to date (${cachedManifest.items.size} item(s) assigned)"
+                        }
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            lastSyncDiagnostic.value = "Last sync: up to date"
                         }
                     }
                 }
@@ -1630,8 +1663,10 @@ class PlayerActivity : ComponentActivity() {
                     // retry silently with 10s/20s/30s backoff.
                     silentSyncFailureCount =
                         (silentSyncFailureCount + 1).coerceAtMost(SILENT_SYNC_BACKOFF_MS.lastIndex)
-                    if (activePlaylist.isEmpty()) {
-                        withContext(Dispatchers.Main) {
+                    val errMsg = res.exception.message ?: "unknown error"
+                    withContext(Dispatchers.Main) {
+                        lastSyncDiagnostic.value = "Sync error: $errMsg"
+                        if (activePlaylist.isEmpty()) {
                             manifestStatus.value = "Reconnecting silently — cached ads will play when ready"
                         }
                     }
@@ -2413,6 +2448,7 @@ fun UpdateAvailableDialog(
 @Composable
 fun ReadyWaitingScreen(
     status: String? = null,
+    lastSync: String = "",
     versionLabel: String = "",
     deviceLabel: String = "",
     transfer: MediaTransferStatus? = null,
@@ -2474,6 +2510,15 @@ fun ReadyWaitingScreen(
             color = Color(0xFF64748B),
             modifier = Modifier.padding(top = 4.dp)
         )
+        if (lastSync.isNotBlank()) {
+            Text(
+                text = lastSync,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF93C5FD),
+                modifier = Modifier.padding(top = 18.dp)
+            )
+        }
         if (!playlistWarning.isNullOrBlank()) {
             PlaylistCacheWarningBadge(
                 message = playlistWarning,
@@ -2489,7 +2534,7 @@ fun ReadyWaitingScreen(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color(0xFFFCA5A5),
-                modifier = Modifier.padding(top = 20.dp)
+                modifier = Modifier.padding(top = 8.dp)
             )
         }
         Spacer(modifier = Modifier.weight(1f))

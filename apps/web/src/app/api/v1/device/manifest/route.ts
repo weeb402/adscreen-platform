@@ -61,19 +61,44 @@ function normalizeAsset(
   return Array.isArray(asset) ? asset[0] ?? null : asset;
 }
 
-function encodePathForUrl(path: string): string {
-  // Preserve path separators while URL-encoding each segment (spaces => %20).
-  return path
-    .split("/")
-    .map((segment) => encodeURIComponent(segment))
-    .join("/");
+function buildProxyMediaUrl(
+  baseUrl: string,
+  assetId: string,
+  deviceId: string,
+  deviceSecret: string
+): string {
+  const params = new URLSearchParams({
+    device_id: deviceId,
+    token: deviceSecret,
+  });
+  return `${baseUrl}/api/v1/device/media/${encodeURIComponent(assetId)}?${params.toString()}`;
 }
 
-async function buildDownloadUrl(
-  storagePath: string | null | undefined,
-  existingUrl: string | null | undefined
-): Promise<string | null> {
-  const currentUrl = typeof existingUrl === "string" ? existingUrl.trim() : "";
+async function buildDownloadUrl(input: {
+  storagePath: string | null | undefined;
+  existingUrl: string | null | undefined;
+  mediaId: string | null | undefined;
+  deviceId: string;
+  deviceSecret: string;
+  baseUrl: string;
+}): Promise<string | null> {
+  const currentUrl =
+    typeof input.existingUrl === "string" ? input.existingUrl.trim() : "";
+  const storagePath =
+    typeof input.storagePath === "string" ? input.storagePath.trim() : "";
+  const mediaId = typeof input.mediaId === "string" ? input.mediaId.trim() : "";
+
+  // Prefer same-origin proxy for storage-backed assets so Android 7.0/7.1
+  // devices do not need to handshake directly with *.supabase.co.
+  if (storagePath && mediaId) {
+    return buildProxyMediaUrl(
+      input.baseUrl,
+      mediaId,
+      input.deviceId,
+      input.deviceSecret
+    );
+  }
+
   if (currentUrl) return currentUrl;
   if (!storagePath) return null;
 
@@ -88,12 +113,6 @@ async function buildDownloadUrl(
       `Failed to sign device manifest media storage_path=${storagePath}:`,
       err
     );
-    // Fallback: build a direct storage URL from the configured Supabase public base
-    // only when a public base is known; otherwise keep null so the item is not faked.
-    const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
-    if (supabaseUrl) {
-      return `${supabaseUrl}/storage/v1/object/public/media/${encodePathForUrl(storagePath)}`;
-    }
     return null;
   }
 }
@@ -106,8 +125,11 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const { device } = auth;
+  const { device, deviceSecret } = auth;
   const supabase = createAdminClient();
+  const baseUrl = (
+    process.env.NEXT_PUBLIC_SITE_URL || request.nextUrl.origin
+  ).replace(/\/+$/, "");
 
   const { data: deviceRow, error: deviceError } = await supabase
     .from("devices")
@@ -204,7 +226,14 @@ export async function GET(request: NextRequest) {
             typeof asset.url === "string" ? asset.url.trim() : "";
           const storagePath =
             typeof asset.storage_path === "string" ? asset.storage_path : null;
-          const url = await buildDownloadUrl(storagePath, existingUrl || null);
+          const url = await buildDownloadUrl({
+            storagePath,
+            existingUrl: existingUrl || null,
+            mediaId: asset.id || row.media_id,
+            deviceId: device.id,
+            deviceSecret,
+            baseUrl,
+          });
 
           const durationSeconds =
             typeof row.duration_seconds === "number" && row.duration_seconds > 0
@@ -283,7 +312,14 @@ export async function GET(request: NextRequest) {
         const existingUrl = typeof item.url === "string" ? item.url.trim() : "";
         const storagePath =
           typeof item.storage_path === "string" ? item.storage_path : null;
-        const url = await buildDownloadUrl(storagePath, existingUrl || null);
+        const url = await buildDownloadUrl({
+          storagePath,
+          existingUrl: existingUrl || null,
+          mediaId: item.media_id || item.id || null,
+          deviceId: device.id,
+          deviceSecret,
+          baseUrl,
+        });
         return { ...item, url, state: "playing" } as ManifestItem;
       })
     );

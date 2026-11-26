@@ -22,6 +22,7 @@ export type DeviceAuthSuccess = {
   device: DeviceRecord;
   deviceId: string;
   orgId: string;
+  deviceSecret: string;
 };
 
 export type DeviceAuthResult = DeviceAuthSuccess | DeviceAuthFailure;
@@ -85,6 +86,7 @@ export async function authenticateDeviceHeaders(
     device,
     deviceId: device.id,
     orgId: device.org_id,
+    deviceSecret: parsed.deviceSecret,
   };
 }
 
@@ -92,10 +94,28 @@ export async function authenticateDeviceHeaders(
  * Primary entry point for authenticated /api/v1/device/* routes.
  */
 export async function verifyDeviceToken(request: NextRequest): Promise<DeviceAuthResult> {
-  return authenticateDeviceHeaders(
-    request.headers.get("authorization"),
-    request.headers.get("x-device-id")
-  );
+  const headerAuth = request.headers.get("authorization");
+  const headerDeviceId = request.headers.get("x-device-id");
+
+  if (headerAuth) {
+    return authenticateDeviceHeaders(headerAuth, headerDeviceId);
+  }
+
+  // Media downloads from Android players may not include custom auth headers.
+  // Allow device auth via query params as a fallback for same-origin proxy URLs.
+  const token =
+    request.nextUrl.searchParams.get("token") ||
+    request.nextUrl.searchParams.get("device_token");
+  const deviceId =
+    request.nextUrl.searchParams.get("device_id") ||
+    request.nextUrl.searchParams.get("x-device-id");
+
+  if (token) {
+    const authHeader = token.startsWith("Bearer ") ? token : `Bearer ${token}`;
+    return authenticateDeviceHeaders(authHeader, deviceId);
+  }
+
+  return authenticateDeviceHeaders(headerAuth, headerDeviceId);
 }
 
 /**

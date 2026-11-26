@@ -91,15 +91,15 @@ export const ANDROID_RELEASES: AndroidRelease[] = [
       "Multi-version QA teams validating the P0-hardened, unpinned player on current Android 7.0-16 hardware.",
     highlights: [
       "P0-hardened debug build with every OTA update entry point and screen-pinning helper short-circuited for multi-version testing.",
-      "Device sync builds media URLs from storage_path when url is NULL (URL-encoded spaces), never skips null sha256/rights_confirmed items, and skips SHA-256 rejection when sha256 is missing.",
-      "Starts playing the first downloaded item immediately, isolates per-item download/decoder failures, shares TLS config for Android 7.0/7.1 media downloads, and reports real playback_state in heartbeat.",
+      "Device manifest uses service-role storage access and returns same-origin /api/v1/device/media proxy URLs so Android 7.0/7.1 standees avoid *.supabase.co SSL handshakes.",
+      "Standee waiting screen shows exact sync diagnostics (last sync count, downloading progress, or sync error) and reports real playback_state in heartbeat.",
     ],
     improvementsOverPrevious: [
       "Adds the P0 security and enrollment hardening from the current player baseline while keeping OTA and Lock Task behavior paused.",
-      "Fixes synced-group device manifest resolution and real playback-state reporting so /client reflects actual standee playback.",
+      "Fixes Ready-Waiting-for-Content cases by proxying media downloads through adscreen-web.vercel.app and surfacing sync/download errors on-device.",
     ],
     sizeBytes: 17070021,
-    sha256: "c03a38816e2eded20e89979ce0e11d89ae5dd98a05c7631fafd6ac66949dedee",
+    sha256: "e36d19c54c27af408815eafc179cccbf9c0c370fd0d8a5d73b18bcab9970dda8",
     downloadAvailable: true,
     filterTags: ["latest", "sync"],
     installNote:
