@@ -22,16 +22,16 @@
             "bestFor": "Multi-version QA teams validating the P0-hardened, unpinned player on current Android 7.0-16 hardware.",
             "highlights": [
                 "P0-hardened debug build with every OTA update entry point and screen-pinning helper short-circuited for multi-version testing.",
-                "Device manifest uses service-role storage access and returns same-origin /api/v1/device/media proxy URLs so Android 7.0/7.1 standees avoid *.supabase.co SSL handshakes.",
-                "Standee waiting screen shows exact sync diagnostics (last sync count, downloading progress, or sync error) and reports real playback_state in heartbeat."
+                "Triggers immediate manifest sync after pairing and after every heartbeat while playlist is empty, so assigned ads appear without long waits.",
+                "Waiting screen always shows a high-contrast Build/Sync status box and holds Wi-Fi/Wake locks to prevent offline-while-waiting."
             ],
             "improvementsOverPrevious": [
                 "Adds the P0 security and enrollment hardening from the current player baseline while keeping OTA and Lock Task behavior paused.",
-                "Fixes Ready-Waiting-for-Content cases by proxying media downloads through adscreen-web.vercel.app and surfacing sync/download errors on-device."
+                "Makes Ready-Waiting-for-Content diagnosable on-device (v1.4.0-test-b2 build/sync status) and reduces offline/idle stalls while waiting for ads."
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.4.0-test.apk",
             "sizeBytes": 17070021,
-            "sha256": "e36d19c54c27af408815eafc179cccbf9c0c370fd0d8a5d73b18bcab9970dda8",
+            "sha256": "5c36ddb7250c7c3bf22466e868e93f745b71c3bb74ceeb9bab89e9fb5948a3e3",
             "downloadAvailable": true,
             "filterTags": [
                 "latest",

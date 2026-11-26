@@ -13,6 +13,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.PowerManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
@@ -34,6 +35,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -212,7 +214,7 @@ class PlayerActivity : ComponentActivity() {
     private val tickerState = mutableStateOf(TickerConfig())
     /** Visible on the idle "Ready — Waiting for Content" screen. */
     private val manifestStatus = mutableStateOf<String?>(null)
-    private val lastSyncDiagnostic = mutableStateOf("Last sync: waiting to connect…")
+    private val lastSyncDiagnostic = mutableStateOf("Sync: checking manifest...")
 
     // v1.3.4+ media transfer status + verified emergency-recovery panel
     private val transferStatus = mutableStateOf<MediaTransferStatus?>(null)
@@ -259,6 +261,7 @@ class PlayerActivity : ComponentActivity() {
     // Android 7-10 showroom reliability state.
     private lateinit var sharedExoPlayer: ExoPlayer
     private var wifiLock: WifiManager.WifiLock? = null
+    private var waitingWakeLock: PowerManager.WakeLock? = null
     private var silentRetryJob: Job? = null
     private var snapshotJob: Job? = null
     @Volatile
@@ -563,6 +566,43 @@ class PlayerActivity : ComponentActivity() {
             Log.i(TAG, "Persistent Wi-Fi lock acquired (mode=$lockMode)")
         } catch (e: Exception) {
             Log.w(TAG, "Could not acquire Wi-Fi lock", e)
+        }
+    }
+
+    private fun acquireWaitingWakeLock() {
+        try {
+            val existing = waitingWakeLock
+            if (existing?.isHeld == true) return
+            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            waitingWakeLock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "$TAG:waiting-content"
+            ).apply {
+                setReferenceCounted(false)
+                acquire(30 * 60 * 1000L)
+            }
+            Log.i(TAG, "Waiting-content WakeLock acquired")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not acquire waiting WakeLock", e)
+        }
+    }
+
+    private fun releaseWaitingWakeLock() {
+        try {
+            waitingWakeLock?.let { lock ->
+                if (lock.isHeld) lock.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            waitingWakeLock = null
+        }
+    }
+
+    private fun updateWaitingLocks() {
+        if (isEnrolledState.value && activePlaylist.isEmpty()) {
+            acquireWaitingWakeLock()
+        } else {
+            releaseWaitingWakeLock()
         }
     }
 
@@ -941,6 +981,11 @@ class PlayerActivity : ComponentActivity() {
             wifiAutoConnector.reclaimWifi("app-resume")
             acquirePlaybackWifiLock()
         }
+        updateWaitingLocks()
+        if (isEnrolledState.value && activePlaylist.isEmpty()) {
+            lastSyncDiagnostic.value = "Sync: checking manifest..."
+            syncManifest(force = true)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -990,9 +1035,9 @@ class PlayerActivity : ComponentActivity() {
             transferStatus.value = status
             if (status.active && status.totalFiles > 0) {
                 lastSyncDiagnostic.value =
-                    "Downloading ${status.fileIndex}/${status.totalFiles}… ${status.percent}%"
+                    "Sync: downloading ${status.fileIndex}/${status.totalFiles} (${status.percent}%)"
             } else if (!status.errorMessage.isNullOrBlank()) {
-                lastSyncDiagnostic.value = "Sync error: ${status.errorMessage}"
+                lastSyncDiagnostic.value = "Sync: ${status.errorMessage}"
             }
         }
     }
@@ -1405,7 +1450,7 @@ class PlayerActivity : ComponentActivity() {
 
             // Sync Manifest
             withContext(Dispatchers.Main) {
-                lastSyncDiagnostic.value = "Last sync: syncing…"
+                lastSyncDiagnostic.value = "Sync: checking manifest..."
             }
             when (val res = apiClient.fetchManifest(serverUrl, deviceId, secret, lastEtag)) {
                 is DeviceApiClient.ManifestResult.Success -> {
@@ -1415,7 +1460,7 @@ class PlayerActivity : ComponentActivity() {
                     localDb.saveCachedManifest(etag, json.encodeToString(manifest))
                     withContext(Dispatchers.Main) {
                         lastSyncDiagnostic.value =
-                            "Last sync: ${manifest.items.size} item(s) assigned"
+                            "Sync: HTTP 200 - ${manifest.items.size} items"
                     }
 
                     // Download every active video/image into the local cache.
@@ -1609,13 +1654,13 @@ class PlayerActivity : ComponentActivity() {
                             else -> null
                         }
                         lastSyncDiagnostic.value = when {
-                            manifest.items.isEmpty() -> "Last sync: 0 items assigned"
+                            manifest.items.isEmpty() -> "Sync: HTTP 200 - 0 items"
                             playable.isEmpty() && failedDownloads > 0 ->
-                                "Sync error: ${lastDownloadError ?: "download failed"}"
-                            playable.isEmpty() -> "Last sync: ${manifest.items.size} item(s) assigned, decoding…"
+                                "Sync: ${lastDownloadError ?: "download failed"}"
+                            playable.isEmpty() -> "Sync: HTTP 200 - ${manifest.items.size} items, decoding"
                             failedDownloads > 0 ->
-                                "Last sync: ${playable.size} item(s) ready, $failedDownloads failed"
-                            else -> "Last sync: ${playable.size} item(s) ready"
+                                "Sync: HTTP 200 - ${playable.size} ready, $failedDownloads failed"
+                            else -> "Sync: HTTP 200 - ${playable.size} items ready"
                         }
 
                         // Respect remote kiosk lock state from the client portal.
@@ -1629,6 +1674,7 @@ class PlayerActivity : ComponentActivity() {
                             kioskManager.exitKiosk(this@PlayerActivity)
                         }
                         isKioskActiveState.value = kioskManager.isKioskActive()
+                        updateWaitingLocks()
                     }
                 }
                 is DeviceApiClient.ManifestResult.NotModified -> {
@@ -1646,11 +1692,11 @@ class PlayerActivity : ComponentActivity() {
                                 transferStatus.value = current.copy(warningMessage = warning)
                             }
                             lastSyncDiagnostic.value =
-                                "Last sync: up to date (${cachedManifest.items.size} item(s) assigned)"
+                                "Sync: HTTP 304 - ${cachedManifest.items.size} items"
                         }
                     } else {
                         withContext(Dispatchers.Main) {
-                            lastSyncDiagnostic.value = "Last sync: up to date"
+                            lastSyncDiagnostic.value = "Sync: HTTP 304 - up to date"
                         }
                     }
                 }
@@ -1665,7 +1711,7 @@ class PlayerActivity : ComponentActivity() {
                         (silentSyncFailureCount + 1).coerceAtMost(SILENT_SYNC_BACKOFF_MS.lastIndex)
                     val errMsg = res.exception.message ?: "unknown error"
                     withContext(Dispatchers.Main) {
-                        lastSyncDiagnostic.value = "Sync error: $errMsg"
+                        lastSyncDiagnostic.value = "Sync: $errMsg"
                         if (activePlaylist.isEmpty()) {
                             manifestStatus.value = "Reconnecting silently — cached ads will play when ready"
                         }
@@ -1748,6 +1794,12 @@ class PlayerActivity : ComponentActivity() {
 
                     // 2. Flush pending events & playback logs
                     flushTelemetry(serverUrl, deviceId, secret)
+
+                    // If the device is still waiting for content, sync immediately
+                    // after each heartbeat instead of waiting for long intervals.
+                    if (activePlaylist.isEmpty()) {
+                        syncManifest(force = true)
+                    }
                 } catch (e: Exception) {
                     if (e is DeviceUnpairedException) {
                         handleUnpaired()
@@ -2015,6 +2067,7 @@ class PlayerActivity : ComponentActivity() {
                 if (lock.isHeld) lock.release()
             }
             wifiLock = null
+            releaseWaitingWakeLock()
             if (::sharedExoPlayer.isInitialized) {
                 sharedExoPlayer.release()
             }
@@ -2510,13 +2563,22 @@ fun ReadyWaitingScreen(
             color = Color(0xFF64748B),
             modifier = Modifier.padding(top = 4.dp)
         )
-        if (lastSync.isNotBlank()) {
+        val syncText = if (lastSync.isBlank()) "Sync: checking manifest..." else lastSync
+        Box(
+            modifier = Modifier
+                .padding(top = 20.dp)
+                .widthIn(max = 620.dp)
+                .fillMaxWidth()
+                .background(Color(0xFF111827))
+                .border(1.dp, Color(0xFF38BDF8))
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
             Text(
-                text = lastSync,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color(0xFF93C5FD),
-                modifier = Modifier.padding(top = 18.dp)
+                text = "Build: v1.4.0-test-b2 | $syncText",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFF8FAFC),
+                lineHeight = 20.sp
             )
         }
         if (!playlistWarning.isNullOrBlank()) {
