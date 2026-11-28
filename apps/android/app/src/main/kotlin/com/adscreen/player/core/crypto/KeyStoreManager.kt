@@ -228,6 +228,13 @@ class KeyStoreManager(context: Context) {
 
     fun getTickerConfig(): String? = prefs.getString(KEY_TICKER_CONFIG, null)
 
+    /** Persisted remote mute state so a reboot never blares before first sync. */
+    fun saveMuted(muted: Boolean) {
+        prefs.edit().putBoolean(KEY_MUTED, muted).apply()
+    }
+
+    fun getMuted(): Boolean = prefs.getBoolean(KEY_MUTED, true)
+
     fun clearCredentials() {
         prefs.edit().clear().apply()
     }
@@ -246,5 +253,6 @@ class KeyStoreManager(context: Context) {
         private const val KEY_SERVER_URL = "plain_server_url"
         private const val KEY_MIGRATED = "credentials_migrated"
         private const val KEY_TICKER_CONFIG = "ticker_config_json"
+        private const val KEY_MUTED = "muted"
     }
 }

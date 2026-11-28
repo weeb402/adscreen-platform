@@ -1,6 +1,98 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyDeviceToken, deviceAuthErrorPayload } from "@/lib/device/auth";
+import { resolveDeviceMuted } from "@/lib/device/settings";
+
+/** A ping gap over 60 seconds ends the previous online session. */
+const SESSION_GAP_MS = 60_000;
+
+type SupabaseAdmin = ReturnType<typeof createAdminClient>;
+
+/**
+ * Maintains one open online session per device. Sessions are the single source
+ * of truth for SCREEN RUNTIME / UPTIME; hardware boot time is never used.
+ */
+async function recordHeartbeatSession(
+  supabase: SupabaseAdmin,
+  deviceId: string,
+  orgId: string,
+  nowIso: string
+): Promise<void> {
+  try {
+    const { data: active, error: activeError } = await supabase
+      .from("device_sessions")
+      .select("id, started_at, last_ping_at")
+      .eq("device_id", deviceId)
+      .is("ended_at", null)
+      .order("started_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (activeError) {
+      console.warn("Session lookup failed:", activeError.message);
+      return;
+    }
+
+    const startNewSession = async () => {
+      const { error } = await supabase.from("device_sessions").insert({
+        device_id: deviceId,
+        org_id: orgId,
+        started_at: nowIso,
+        last_ping_at: nowIso,
+        status: "online",
+        duration_seconds: 0,
+      });
+      if (error) console.warn("Session insert failed:", error.message);
+    };
+
+    if (!active) {
+      await startNewSession();
+      return;
+    }
+
+    const startedAt = Date.parse(active.started_at);
+    const lastPingAt = Date.parse(active.last_ping_at || active.started_at);
+    const now = Date.parse(nowIso);
+    const gapMs = Number.isFinite(lastPingAt) ? now - lastPingAt : SESSION_GAP_MS + 1;
+
+    if (gapMs > SESSION_GAP_MS) {
+      const endedAt = Number.isFinite(lastPingAt) ? active.last_ping_at || active.started_at : nowIso;
+      const closedDuration = Math.max(
+        0,
+        Math.round((Date.parse(endedAt) - startedAt) / 1000)
+      );
+      const { error: closeError } = await supabase
+        .from("device_sessions")
+        .update({
+          ended_at: endedAt,
+          last_ping_at: endedAt,
+          status: "offline",
+          duration_seconds: closedDuration,
+          updated_at: nowIso,
+        })
+        .eq("id", active.id)
+        .eq("device_id", deviceId)
+        .is("ended_at", null);
+      if (closeError) console.warn("Session close failed:", closeError.message);
+      await startNewSession();
+      return;
+    }
+
+    const { error: updateError } = await supabase
+      .from("device_sessions")
+      .update({
+        last_ping_at: nowIso,
+        duration_seconds: Math.max(0, Math.round((now - startedAt) / 1000)),
+        updated_at: nowIso,
+      })
+      .eq("id", active.id)
+      .eq("device_id", deviceId);
+    if (updateError) console.warn("Session update failed:", updateError.message);
+  } catch (error) {
+    // Session tracking must never take a screen offline.
+    console.warn("Heartbeat session tracking unavailable:", error);
+  }
+}
 
 export async function POST(request: NextRequest) {
   const auth = await verifyDeviceToken(request);
@@ -48,7 +140,7 @@ export async function POST(request: NextRequest) {
       .update(updatePayload)
       .eq("id", device.id)
       .eq("org_id", device.org_id)
-      .select("kiosk_desired, paused")
+      .select("kiosk_desired, paused, muted, is_muted")
       .maybeSingle();
 
     if (updateError) {
@@ -58,6 +150,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    await recordHeartbeatSession(supabase, device.id, device.org_id, nowIso);
+
     const { count } = await supabase
       .from("device_commands")
       .select("id", { count: "exact", head: true })
@@ -66,11 +160,18 @@ export async function POST(request: NextRequest) {
       .eq("status", "pending")
       .gt("expires_at", new Date().toISOString());
 
+    const muted = resolveDeviceMuted({
+      muted: typeof updated?.muted === "boolean" ? updated.muted : null,
+      is_muted: typeof updated?.is_muted === "boolean" ? updated.is_muted : null,
+    });
+
     return NextResponse.json({
       server_time: new Date().toISOString(),
       commands_pending: (count || 0) > 0,
       kiosk_desired: updated?.kiosk_desired ?? device.kiosk_desired ?? true,
       paused: updated?.paused ?? device.paused ?? false,
+      muted,
+      is_muted: muted,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Malformed heartbeat payload";

@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Clock, Download, Monitor, Play, RefreshCw } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, Clock, Download, Monitor, Play, RefreshCw } from "lucide-react";
 
 type Range = "today" | "7d" | "30d";
 
@@ -15,6 +15,13 @@ type PerAd = {
   averagePlayMs: number;
 };
 
+type SessionHistory = {
+  startedAt: string;
+  endedAt: string | null;
+  status: "online" | "offline";
+  durationSeconds: number;
+};
+
 type PerScreen = {
   deviceId: string;
   deviceName: string;
@@ -22,6 +29,10 @@ type PerScreen = {
   totalPlayMs: number;
   screenRuntimeMs: number;
   lastPlayedAt: string | null;
+  status?: "online" | "offline";
+  onSince?: string | null;
+  offSince?: string | null;
+  sessionHistory?: SessionHistory[];
 };
 
 type Result = {
@@ -47,6 +58,17 @@ function msToDuration(ms: number): string {
   return `${Math.floor(Math.max(0, ms) / 1000)}s`;
 }
 
+function formatMoment(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function ProofOfPlayCard({
   endpoint,
   screens,
@@ -61,6 +83,16 @@ export function ProofOfPlayCard({
   const [data, setData] = useState<Result | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [expandedScreens, setExpandedScreens] = useState<Set<string>>(new Set());
+
+  const toggleSessionHistory = (deviceId: string) => {
+    setExpandedScreens((prev) => {
+      const next = new Set(prev);
+      if (next.has(deviceId)) next.delete(deviceId);
+      else next.add(deviceId);
+      return next;
+    });
+  };
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ range });
@@ -249,20 +281,82 @@ export function ProofOfPlayCard({
                 </tr>
               </thead>
               <tbody>
-                {(data?.perScreen ?? []).map((screen) => (
-                  <tr key={screen.deviceId} className="border-b border-neutral-900 last:border-0">
-                    <td className="px-5 py-3 font-semibold text-white truncate max-w-[170px]">
-                      {screen.deviceName}
-                    </td>
-                    <td className="px-3 py-3 text-right font-mono text-white">{screen.playCount}</td>
-                    <td className="px-3 py-3 text-right font-mono text-emerald-400">
-                      {msToDuration(screen.totalPlayMs)}
-                    </td>
-                    <td className="px-3 py-3 text-right font-mono text-blue-400">
-                      {msToDuration(screen.screenRuntimeMs)}
-                    </td>
-                  </tr>
-                ))}
+                {(data?.perScreen ?? []).map((screen) => {
+                  const expanded = expandedScreens.has(screen.deviceId);
+                  const isOnline = screen.status === "online";
+                  const since = isOnline ? screen.onSince : screen.offSince;
+                  const history = screen.sessionHistory ?? [];
+                  return (
+                    <Fragment key={screen.deviceId}>
+                      <tr className="border-b border-neutral-900">
+                        <td className="px-5 py-3">
+                          <div className="flex items-start gap-2">
+                            <button
+                              type="button"
+                              onClick={() => toggleSessionHistory(screen.deviceId)}
+                              aria-label={`${expanded ? "Hide" : "Show"} session history for ${screen.deviceName}`}
+                              className="mt-0.5 text-neutral-500 hover:text-white"
+                            >
+                              {expanded ? (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-white truncate max-w-[170px]">
+                                {screen.deviceName}
+                              </p>
+                              <p
+                                className={`mt-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                  isOnline ? "text-emerald-400" : "text-neutral-500"
+                                }`}
+                              >
+                                {isOnline ? "ON" : "OFF"} since {since ? formatMoment(since) : "—"}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono text-white">{screen.playCount}</td>
+                        <td className="px-3 py-3 text-right font-mono text-emerald-400">
+                          {msToDuration(screen.totalPlayMs)}
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono text-blue-400">
+                          {msToDuration(screen.screenRuntimeMs)}
+                        </td>
+                      </tr>
+                      {expanded && (
+                        <tr className="border-b border-neutral-900 bg-neutral-900/40">
+                          <td colSpan={4} className="px-5 py-3">
+                            <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                              ON/OFF Session History
+                            </p>
+                            {history.length === 0 ? (
+                              <p className="text-[11px] text-neutral-500">No sessions recorded in this range.</p>
+                            ) : (
+                              <ul className="space-y-1.5">
+                                {history.map((session, index) => (
+                                  <li
+                                    key={`${screen.deviceId}-${session.startedAt}-${index}`}
+                                    className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                                  >
+                                    <span className={session.status === "online" ? "text-emerald-300" : "text-neutral-400"}>
+                                      {session.status === "online" ? "ON" : "OFF"} · {formatMoment(session.startedAt)}
+                                      {session.endedAt ? ` → ${formatMoment(session.endedAt)}` : " → now"}
+                                    </span>
+                                    <span className="font-mono text-neutral-500">
+                                      {msToDuration(session.durationSeconds * 1000)}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
                 {!loading && (data?.perScreen.length ?? 0) === 0 && (
                   <tr>
                     <td colSpan={4} className="px-5 py-8 text-center text-neutral-500">

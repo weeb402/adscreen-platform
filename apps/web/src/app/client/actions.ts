@@ -331,6 +331,7 @@ export async function updateClientDeviceDisplayAction(
   patch: {
     orientation?: "portrait" | "reverse_portrait" | "landscape";
     is_muted?: boolean;
+    muted?: boolean;
   }
 ) {
   const supabase = await createClient();
@@ -364,8 +365,16 @@ export async function updateClientDeviceDisplayAction(
   ) {
     update.orientation = patch.orientation;
   }
-  if (typeof patch.is_muted === "boolean") {
-    update.is_muted = patch.is_muted;
+  const requestedMuted =
+    typeof patch.muted === "boolean"
+      ? patch.muted
+      : typeof patch.is_muted === "boolean"
+        ? patch.is_muted
+        : null;
+  if (requestedMuted !== null) {
+    // `muted` is canonical; `is_muted` stays in lockstep for legacy players.
+    update.muted = requestedMuted;
+    update.is_muted = requestedMuted;
   }
   if (Object.keys(update).length === 0) {
     return { error: "No display setting was provided." };
@@ -385,12 +394,23 @@ export async function updateClientDeviceDisplayAction(
   if (!device) return { error: "No valid screen found for your account." };
 
   const nowIso = new Date().toISOString();
-  const [deviceResult, commandResult] = await Promise.all([
-    admin
+  let deviceResult = await admin
+    .from("devices")
+    .update(update)
+    .eq("id", deviceId)
+    .eq("org_id", member.org_id);
+  if (deviceResult.error && typeof update.muted === "boolean") {
+    // Older environments may not have the canonical column yet.
+    const legacyUpdate = { ...update };
+    delete legacyUpdate.muted;
+    deviceResult = await admin
       .from("devices")
-      .update(update)
+      .update(legacyUpdate)
       .eq("id", deviceId)
-      .eq("org_id", member.org_id),
+      .eq("org_id", member.org_id);
+  }
+  const [resolvedDeviceResult, commandResult] = await Promise.all([
+    Promise.resolve(deviceResult),
     admin.from("device_commands").insert({
       org_id: member.org_id,
       device_id: deviceId,
@@ -405,7 +425,7 @@ export async function updateClientDeviceDisplayAction(
     }),
   ]);
 
-  if (deviceResult.error) return { error: deviceResult.error.message };
+  if (resolvedDeviceResult.error) return { error: resolvedDeviceResult.error.message };
   if (commandResult.error) return { error: commandResult.error.message };
 
   await broadcastDeviceCommands([deviceId], "sync_now");

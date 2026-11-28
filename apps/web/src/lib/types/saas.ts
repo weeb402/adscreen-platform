@@ -8,6 +8,14 @@ export type DeviceState = "unpaired" | "idle" | "syncing" | "playing" | "paused"
 
 export type DeviceOrientation = "portrait" | "reverse_portrait" | "landscape";
 
+export type TickerSettings = {
+  enabled: boolean;
+  text: string;
+  bg_color: string;
+  text_color: string;
+  speed: "slow" | "normal" | "fast";
+};
+
 export interface ClientOrganization {
   id: string;
   name: string;
@@ -39,7 +47,11 @@ export interface StandeeDevice {
   kiosk_active: boolean;
   kiosk_desired: boolean;
   orientation: DeviceOrientation;
+  /** Canonical mute flag: true means the player must be silent. */
+  muted: boolean;
+  /** Legacy mirror of `muted`, kept for older players. */
   is_muted: boolean;
+  ticker?: TickerSettings;
   last_seen_at?: string | null;
   last_heartbeat_at?: string | null;
   app_version?: string;

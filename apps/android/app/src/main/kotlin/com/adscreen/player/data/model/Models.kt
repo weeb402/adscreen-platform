@@ -56,6 +56,8 @@ data class ManifestResponse(
     @SerialName("paused") val paused: Boolean = false,
     @SerialName("kiosk_desired") val kioskDesired: Boolean = true,
     @SerialName("orientation") val orientation: String = "portrait",
+    @SerialName("muted") val muted: Boolean? = null,
+    /** Legacy mirror of [muted] for older portal deployments. */
     @SerialName("is_muted") val isMuted: Boolean = true,
     @SerialName("items") val items: List<ManifestItem> = emptyList(),
     @SerialName("synced_at") val syncedAt: String? = null,
@@ -63,7 +65,10 @@ data class ManifestResponse(
     @SerialName("sync_group_id") val syncGroupId: String? = null,
     @SerialName("playlist_started_at_ms") val playlistStartedAtMs: Long? = null,
     @SerialName("ticker") val ticker: TickerConfig? = null
-)
+) {
+    val effectiveMuted: Boolean
+        get() = muted ?: isMuted
+}
 
 @Serializable
 data class HeartbeatRequest(
@@ -81,8 +86,13 @@ data class HeartbeatResponse(
     @SerialName("server_time") val serverTime: String = "",
     @SerialName("commands_pending") val commandsPending: Boolean = false,
     @SerialName("kiosk_desired") val kioskDesired: Boolean = true,
-    @SerialName("paused") val paused: Boolean = false
-)
+    @SerialName("paused") val paused: Boolean = false,
+    @SerialName("muted") val muted: Boolean? = null,
+    @SerialName("is_muted") val legacyMuted: Boolean? = null
+) {
+    val effectiveMuted: Boolean?
+        get() = muted ?: legacyMuted
+}
 
 @Serializable
 data class UpdateCheckRequest(

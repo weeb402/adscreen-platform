@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { signOut } from "@/app/auth/actions";
@@ -46,6 +46,7 @@ import {
   DeviceOrientation,
   MediaItem,
   StandeeDevice,
+  TickerSettings,
 } from "@/lib/types/saas";
 import { ProofOfPlayCard } from "@/components/analytics/ProofOfPlayCard";
 import { TutorialVideoPlayer } from "@/components/TutorialVideoPlayer";
@@ -122,6 +123,66 @@ function validateUploadFile(file: File): string {
     );
   }
   return mime;
+}
+
+const IMAGE_COMPRESSION_THRESHOLD_BYTES = 500 * 1024;
+const IMAGE_COMPRESSION_MAX_DIMENSION = 1920;
+const IMAGE_COMPRESSION_QUALITY = 0.85;
+
+/** Large images are resized before upload; videos are always sent untouched. */
+function compressLargeImage(file: File, mimeType: string): Promise<File> {
+  if (!mimeType.startsWith("image/") || file.size <= IMAGE_COMPRESSION_THRESHOLD_BYTES) {
+    return Promise.resolve(file);
+  }
+
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      try {
+        const scale = Math.min(
+          1,
+          IMAGE_COMPRESSION_MAX_DIMENSION /
+            Math.max(image.naturalWidth || 1, image.naturalHeight || 1)
+        );
+        const width = Math.max(1, Math.round((image.naturalWidth || 1) * scale));
+        const height = Math.max(1, Math.round((image.naturalHeight || 1) * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Image compression is not available in this browser.");
+        const outputMime = mimeType === "image/webp" ? "image/webp" : "image/jpeg";
+        // JPEG has no alpha channel; flatten transparency so logos stay legible.
+        if (outputMime === "image/jpeg") {
+          context.fillStyle = "#FFFFFF";
+          context.fillRect(0, 0, width, height);
+        }
+        context.drawImage(image, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              reject(new Error(`${file.name}: the image could not be compressed.`));
+              return;
+            }
+            const extension = outputMime === "image/webp" ? "webp" : "jpg";
+            const name = `${file.name.replace(/\.[^/.]+$/, "")}.${extension}`;
+            resolve(new File([blob], name, { type: outputMime, lastModified: Date.now() }));
+          },
+          outputMime,
+          IMAGE_COMPRESSION_QUALITY
+        );
+      } catch (error) {
+        reject(error);
+      }
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    image.src = objectUrl;
+  });
 }
 
 async function readJsonResponse<T>(response: Response): Promise<T> {
@@ -266,6 +327,42 @@ export function ClientPortalDashboard({
   const [tickerSpeed, setTickerSpeed] = useState<"slow" | "normal" | "fast">("normal");
   const [tickerTarget, setTickerTarget] = useState<"selected" | "all">("selected");
   const [tickerSaving, setTickerSaving] = useState(false);
+  const tickerHydratedRef = useRef(false);
+
+  // Hydrate the ticker editor exactly once. Server-rendered device rows are the
+  // fastest source; the endpoint fills in older schemas and JSONB-only setups.
+  useEffect(() => {
+    if (tickerHydratedRef.current) return;
+    tickerHydratedRef.current = true;
+
+    const applyTicker = (ticker: TickerSettings) => {
+      setTickerEnabled(ticker.enabled);
+      setTickerText(ticker.text || "");
+      setTickerBgColor(ticker.bg_color || "#0F172A");
+      setTickerTextColor(ticker.text_color || "#FFFFFF");
+      if (ticker.speed === "slow" || ticker.speed === "normal" || ticker.speed === "fast") {
+        setTickerSpeed(ticker.speed);
+      }
+    };
+
+    const seededTicker = resolvedInitialScreens.find(
+      (screen) => screen.ticker && (screen.ticker.enabled || screen.ticker.text.trim())
+    )?.ticker;
+    if (seededTicker) applyTicker(seededTicker);
+
+    const ids = resolvedInitialScreens.map((screen) => screen.id);
+    const query = ids.length > 0 ? `?screenIds=${encodeURIComponent(ids.join(","))}` : "";
+    void fetch(`/api/client/ticker${query}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = (await response.json().catch(() => ({}))) as { ticker?: TickerSettings };
+        if (data.ticker) applyTicker(data.ticker);
+      })
+      .catch(() => {
+        // Hydration is best-effort; defaults stay usable when the API is down.
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Sync server-refreshed screen status (online/offline, state) into local state
   // after each 10s poll without losing the client's in-progress selections.
@@ -364,17 +461,39 @@ export function ClientPortalDashboard({
 
   const updateDisplaySetting = async (
     screen: StandeeDevice,
-    patch: { orientation?: DeviceOrientation; is_muted?: boolean }
+    patch: { orientation?: DeviceOrientation; muted?: boolean }
   ) => {
     if (displayBusyId) return;
     setDisplayBusyId(screen.id);
     setDisplayError(null);
+    if (typeof patch.muted === "boolean") {
+      setScreens((prev) =>
+        prev.map((s) =>
+          s.id === screen.id
+            ? { ...s, muted: patch.muted as boolean, is_muted: patch.muted as boolean }
+            : s
+        )
+      );
+    }
     const result = await updateClientDeviceDisplayAction(screen.id, patch);
     if ("error" in result && result.error) {
       setDisplayError(result.error);
+      setScreens((prev) =>
+        prev.map((s) =>
+          s.id === screen.id ? { ...s, muted: screen.muted, is_muted: screen.is_muted } : s
+        )
+      );
     } else {
       setScreens((prev) =>
-        prev.map((s) => (s.id === screen.id ? { ...s, ...patch } : s))
+        prev.map((s) =>
+          s.id === screen.id
+            ? {
+                ...s,
+                ...patch,
+                ...(typeof patch.muted === "boolean" ? { is_muted: patch.muted } : {}),
+              }
+            : s
+        )
       );
     }
     setDisplayBusyId(null);
@@ -490,18 +609,28 @@ export function ClientPortalDashboard({
 
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        const mimeType = resolveUploadMime(file);
-        const isVideo = mimeType.startsWith("video/");
+        const originalMime = resolveUploadMime(file);
+        const isVideo = originalMime.startsWith("video/");
+        const shouldCompress =
+          !isVideo && file.size > IMAGE_COMPRESSION_THRESHOLD_BYTES;
 
-        if (projectedBytes + file.size > maxStorageBytes) {
+        if (shouldCompress) {
+          setUploadNotice(
+            `Compressing ${file.name} for faster playback (${i + 1}/${files.length})...`
+          );
+        }
+        const uploadFile = await compressLargeImage(file, originalMime);
+        const mimeType = resolveUploadMime(uploadFile);
+
+        if (projectedBytes + uploadFile.size > maxStorageBytes) {
           throw new Error(
             `${file.name}: storage limit would be exceeded. Delete media or upgrade your plan.`
           );
         }
 
-        const dimensions = await readImageDimensions(file, mimeType);
+        const dimensions = await readImageDimensions(uploadFile, mimeType);
         setUploadNotice(
-          `Requesting secure upload URL for ${file.name} (${i + 1}/${files.length})...`
+          `Requesting secure upload URL for ${uploadFile.name} (${i + 1}/${files.length})...`
         );
         const signed = await readJsonResponse<{
           uploadUrl: string;
@@ -512,9 +641,9 @@ export function ClientPortalDashboard({
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              filename: file.name,
+              filename: uploadFile.name,
               contentType: mimeType,
-              size: file.size,
+              size: uploadFile.size,
             }),
           })
         );
@@ -523,16 +652,22 @@ export function ClientPortalDashboard({
         }
 
         setUploadNotice(
-          `Uploading ${file.name} directly to secure cloud storage (${i + 1}/${files.length})...`
+          `Uploading ${uploadFile.name} directly to secure cloud storage (${i + 1}/${files.length})...`
         );
-        await uploadToSignedUrl(file, signed.uploadUrl, mimeType, signed.provider, (ratio) => {
-          const completed = i + ratio;
-          setUploadProgress(
-            Math.max(1, Math.min(90, Math.round((completed / files.length) * 90)))
-          );
-        });
+        await uploadToSignedUrl(
+          uploadFile,
+          signed.uploadUrl,
+          mimeType,
+          signed.provider,
+          (ratio) => {
+            const completed = i + ratio;
+            setUploadProgress(
+              Math.max(1, Math.min(90, Math.round((completed / files.length) * 90)))
+            );
+          }
+        );
 
-        setUploadNotice(`Registering ${file.name} (${i + 1}/${files.length})...`);
+        setUploadNotice(`Registering ${uploadFile.name} (${i + 1}/${files.length})...`);
         setUploadProgress(
           Math.max(1, Math.min(99, Math.round(((i + 1) / files.length) * 100)))
         );
@@ -555,8 +690,8 @@ export function ClientPortalDashboard({
             body: JSON.stringify({
               storagePath: signed.storagePath,
               mimeType,
-              sizeBytes: file.size,
-              title: file.name.replace(/\.[^/.]+$/, ""),
+              sizeBytes: uploadFile.size,
+              title: uploadFile.name.replace(/\.[^/.]+$/, ""),
               width: dimensions.width,
               height: dimensions.height,
               durationSec: isVideo ? 15 : 10,
@@ -569,7 +704,7 @@ export function ClientPortalDashboard({
         }
 
         successCount++;
-        projectedBytes += Number(uploaded.media.size_bytes || file.size);
+        projectedBytes += Number(uploaded.media.size_bytes || uploadFile.size);
         const newItem: MediaItem = {
           id: uploaded.media.id,
           org_id: clientOrg.id,
@@ -756,12 +891,7 @@ export function ClientPortalDashboard({
     }
   };
 
-  const handleSaveTicker = async () => {
-    const text = tickerText.slice(0, 300);
-    if (tickerTarget === "selected" && selectedScreenIds.length === 0) {
-      showToast("Please select at least 1 screen.");
-      return;
-    }
+  const persistTicker = async (enabled: boolean) => {
     setTickerSaving(true);
     try {
       const res = await fetch("/api/client/ticker", {
@@ -770,8 +900,8 @@ export function ClientPortalDashboard({
         body: JSON.stringify({
           target: tickerTarget,
           screenIds: tickerTarget === "selected" ? selectedScreenIds : undefined,
-          ticker_enabled: tickerEnabled,
-          ticker_text: text,
+          ticker_enabled: enabled,
+          ticker_text: tickerText.slice(0, 300),
           ticker_bg_color: tickerBgColor,
           ticker_text_color: tickerTextColor,
           ticker_speed: tickerSpeed,
@@ -781,12 +911,39 @@ export function ClientPortalDashboard({
       if (!res.ok) {
         throw new Error((data as { error?: string }).error || "Failed to update ticker.");
       }
-      const updated = (data as { updated?: number }).updated ?? 0;
-      showToast(`Ticker updated on ${updated} screen(s).`);
+      return (data as { updated?: number }).updated ?? 0;
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Failed to update ticker.");
+      return null;
     } finally {
       setTickerSaving(false);
+    }
+  };
+
+  const handleSaveTicker = async () => {
+    if (isSuspended) return;
+    if (tickerTarget === "selected" && selectedScreenIds.length === 0) {
+      showToast("Please select at least 1 screen.");
+      return;
+    }
+    const updated = await persistTicker(tickerEnabled);
+    if (updated !== null) showToast(`Ticker updated on ${updated} screen(s).`);
+  };
+
+  const handleToggleTicker = async () => {
+    if (isSuspended) return;
+    if (tickerTarget === "selected" && selectedScreenIds.length === 0) {
+      showToast("Please select at least 1 screen.");
+      return;
+    }
+    const previous = tickerEnabled;
+    const next = !previous;
+    setTickerEnabled(next);
+    const updated = await persistTicker(next);
+    if (updated !== null) {
+      showToast(`Ticker ${next ? "enabled" : "disabled"} on ${updated} screen(s).`);
+    } else {
+      setTickerEnabled(previous);
     }
   };
   const selectedCount = selectedScreenIds.length;
@@ -1027,22 +1184,22 @@ export function ClientPortalDashboard({
                         disabled={displayBusyId === screen.id}
                         onClick={() =>
                           void updateDisplaySetting(screen, {
-                            is_muted: !(screen.is_muted ?? true),
+                            muted: !(screen.muted ?? screen.is_muted ?? true),
                           })
                         }
                         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
-                          screen.is_muted ?? true
+                          screen.muted ?? screen.is_muted ?? true
                             ? "border-neutral-700 bg-neutral-950/70 text-neutral-400 hover:border-amber-700 hover:text-amber-300"
                             : "border-emerald-700/60 bg-emerald-950/30 text-emerald-300 hover:border-emerald-500"
                         }`}
-                        title={screen.is_muted ?? true ? "Unmute screen" : "Mute screen"}
+                        title={screen.muted ?? screen.is_muted ?? true ? "Unmute screen" : "Mute screen"}
                       >
-                        {screen.is_muted ?? true ? (
+                        {screen.muted ?? screen.is_muted ?? true ? (
                           <VolumeX className="w-3 h-3" />
                         ) : (
                           <Volume2 className="w-3 h-3" />
                         )}
-                        {screen.is_muted ?? true ? "Muted" : "Sound On"}
+                        {screen.muted ?? screen.is_muted ?? true ? "Muted" : "Sound On"}
                       </button>
                     </div>
 
@@ -1122,7 +1279,7 @@ export function ClientPortalDashboard({
                 </span>
               </div>
               <p className="text-xs text-neutral-400 mt-1">
-                Upload original quality JPG, PNG, WebP and MP4 (up to 50 MB each). New uploads are available for assignment immediately.
+                Upload JPG, PNG, WebP and MP4 (up to 50 MB each). Images over 500 KB are automatically resized for faster playback; MP4 files stay untouched. New uploads are available for assignment immediately.
               </p>
             </div>
             <div>
@@ -1133,7 +1290,7 @@ export function ClientPortalDashboard({
                 title={storageFull ? "Storage limit reached" : "Upload media"}
               >
                 {uploading ? <Loader2 className="w-4 h-4 animate-spin text-red-500" /> : <Plus className="w-4 h-4 text-red-500" />}
-                <span>{uploading ? "Uploading Original..." : storageFull ? "Storage Full" : "Upload Photos / Videos"}</span>
+                <span>{uploading ? "Uploading Media..." : storageFull ? "Storage Full" : "Upload Photos / Videos"}</span>
                 <input
                   type="file"
                   multiple
@@ -1521,7 +1678,7 @@ export function ClientPortalDashboard({
             </div>
             <button
               type="button"
-              onClick={() => setTickerEnabled((v) => !v)}
+              onClick={() => void handleToggleTicker()}
               className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold border transition cursor-pointer ${
                 tickerEnabled
                   ? "bg-green-500/15 text-green-300 border-green-600/40"

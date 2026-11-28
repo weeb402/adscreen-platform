@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.content.pm.ActivityInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -33,8 +34,10 @@ import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,7 +99,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import com.adscreen.player.core.network.WifiAutoConnector
 import com.adscreen.player.core.snapshot.ScreenSnapshotter
 import com.adscreen.player.receivers.BootReceiver
@@ -212,6 +214,9 @@ class PlayerActivity : ComponentActivity() {
     private val isKioskActiveState = mutableStateOf(false)
     private val isPausedState = mutableStateOf(false)
     private val tickerState = mutableStateOf(TickerConfig())
+    private val remoteMutedState = mutableStateOf(true)
+    @Volatile
+    private var savedMusicVolume: Int? = null
     /** Visible on the idle "Ready — Waiting for Content" screen. */
     private val manifestStatus = mutableStateOf<String?>(null)
     private val lastSyncDiagnostic = mutableStateOf("Sync: checking manifest...")
@@ -297,6 +302,8 @@ class PlayerActivity : ComponentActivity() {
             .setEnableDecoderFallback(true)
         sharedExoPlayer = ExoPlayer.Builder(applicationContext, renderersFactory).build()
         sharedExoPlayer.volume = 0f
+        remoteMutedState.value = keyStoreManager.getMuted()
+        applyRemoteMute(remoteMutedState.value, persist = false)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         acquirePlaybackWifiLock()
 
@@ -387,6 +394,7 @@ class PlayerActivity : ComponentActivity() {
                         val currentItem = playlist.getOrNull(currentIndex)
                         val startOffsetMs by remember { currentItemStartOffsetMs }
                         val ticker by remember { tickerState }
+                        val remoteMuted by remember { remoteMutedState }
                         val showTicker = ticker.enabled && ticker.text.trim().isNotEmpty()
                         val transfer by remember { transferStatus }
                         val playlistWarning by remember { playlistWarningState }
@@ -405,6 +413,7 @@ class PlayerActivity : ComponentActivity() {
                                             telemetryTracker = telemetryTracker,
                                             sharedExoPlayer = sharedExoPlayer,
                                             isPaused = isPaused,
+                                            muted = remoteMuted,
                                             startOffsetMs = startOffsetMs,
                                             onItemFinished = {
                                                 advanceNextItem()
@@ -607,6 +616,39 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /**
+     * Remote mute is enforced in both places: ExoPlayer volume for rendered
+     * media and the system music stream as a fallback for other audio paths.
+     * The last unmuted system volume is restored when the client unmutes.
+     */
+    private fun applyRemoteMute(muted: Boolean, persist: Boolean = true) {
+        if (persist) keyStoreManager.saveMuted(muted)
+        remoteMutedState.value = muted
+        if (::sharedExoPlayer.isInitialized) {
+            sharedExoPlayer.volume = if (muted) 0f else 1f
+        }
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (muted) {
+                if (savedMusicVolume == null) {
+                    savedMusicVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                }
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            } else {
+                val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val restore = savedMusicVolume ?: maxVolume
+                audioManager.setStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    restore.coerceIn(0, maxVolume),
+                    0
+                )
+                savedMusicVolume = null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not apply system audio mute fallback: ${e.message}")
+        }
+    }
+
+    /**
      * Applies the tenant's remote orientation and mute settings. Called both
      * from the cached offline-first manifest and from every successful sync so
      * an unplugged board never boots into the wrong rotation or blares audio.
@@ -621,9 +663,7 @@ class PlayerActivity : ComponentActivity() {
         if (requestedOrientation != requested) {
             requestedOrientation = requested
         }
-        if (::sharedExoPlayer.isInitialized) {
-            sharedExoPlayer.volume = if (manifest.isMuted) 0f else 1f
-        }
+        applyRemoteMute(manifest.effectiveMuted)
     }
 
     private fun handlePairing(serverUrl: String, pairingCode: String) {
@@ -1480,9 +1520,13 @@ class PlayerActivity : ComponentActivity() {
                     cacheManager.pruneStale(activeNames)
                     cacheManager.evictLru(activeNames, ANDROID_MEDIA_CACHE_LIMIT_BYTES)
 
+                    val seenAssetIds = HashSet<String>()
                     val downloadItems = manifest.items.filter { item ->
+                        val assetId = item.mediaId.ifBlank { item.id }
                         (item.type == "video" || item.type == "image") &&
-                            !item.url.isNullOrBlank()
+                            !item.url.isNullOrBlank() &&
+                            assetId.isNotBlank() &&
+                            seenAssetIds.add(assetId)
                     }
                     val totalFiles = downloadItems.size
                     var failedDownloads = 0
@@ -1772,6 +1816,7 @@ class PlayerActivity : ComponentActivity() {
                     if (hb != null) {
                         withContext(Dispatchers.Main) {
                             isPausedState.value = hb.paused
+                            hb.effectiveMuted?.let { muted -> applyRemoteMute(muted) }
 
                             // Honor the server's persisted desired kiosk state.
                             // The API always returns a boolean (never null), so
@@ -2089,6 +2134,7 @@ fun PlayerItemView(
     telemetryTracker: PlaybackTelemetryTracker,
     sharedExoPlayer: ExoPlayer,
     isPaused: Boolean,
+    muted: Boolean = true,
     startOffsetMs: Long = 0L,
     onItemFinished: () -> Unit
 ) {
@@ -2137,8 +2183,10 @@ fun PlayerItemView(
                 // is the main OOM trigger on 1-2 GB Android 7-9 boards.
                 val exoPlayer = sharedExoPlayer
 
-                LaunchedEffect(item.id, cachedFile.absolutePath) {
+                LaunchedEffect(item.id, cachedFile.absolutePath, muted) {
                     exoPlayer.stop()
+                    // Re-apply remote mute whenever a new item is prepared.
+                    exoPlayer.volume = if (muted) 0f else 1f
                     // Loop the clip inside its duration_ms slot so short videos
                     // fill the full ad time even when the network is down.
                     exoPlayer.repeatMode = Player.REPEAT_MODE_ONE
@@ -2574,7 +2622,7 @@ fun ReadyWaitingScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Text(
-                text = "Build: v1.4.0-test-b2 | $syncText",
+                text = "Build: v${BuildConfig.VERSION_NAME} | $syncText",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFFF8FAFC),
@@ -2601,14 +2649,17 @@ fun ReadyWaitingScreen(
         }
         Spacer(modifier = Modifier.weight(1f))
 
-        // High-contrast transfer card stays visible while idle/syncing.
-        TransferStatusCard(
-            status = cardStatus,
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 620.dp)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        // Only show the high-contrast transfer card while bytes are moving or
+        // a retry is needed. Once downloads finish, the screen stays clean.
+        if (cardStatus.active || cardStatus.errorMessage != null) {
+            TransferStatusCard(
+                status = cardStatus,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 620.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+        }
         Text(
             text = listOf(versionLabel, "Device $deviceLabel")
                 .filter { it.isNotBlank() }
@@ -2960,36 +3011,16 @@ private fun TechnicianActionButton(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TickerBar(config: TickerConfig, modifier: Modifier = Modifier) {
     val bg = remember(config.bgColor) { parseHexColorSafe(config.bgColor, Color(0xFF0F172A)) }
     val fg = remember(config.textColor) { parseHexColorSafe(config.textColor, Color.White) }
-    val speedPxPerSec = when (config.speed) {
-        "slow" -> 45f
-        "fast" -> 140f
-        else -> 85f
-    }
-    val density = LocalDensity.current
-    val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
-    val scrollState = rememberScrollState()
-    val spacerPx = screenWidthPx.toInt().coerceAtLeast(200)
-    val spacerDp = with(density) { spacerPx.toDp() }
-
-    LaunchedEffect(config.text, config.speed, config.enabled) {
-        scrollState.scrollTo(0)
-        if (!config.enabled || config.text.trim().isEmpty()) return@LaunchedEffect
-        while (isActive) {
-            delay(16L)
-            val max = scrollState.maxValue
-            if (max <= 0) continue
-            val delta = speedPxPerSec / 60f
-            val next = scrollState.value + delta.toInt().coerceAtLeast(1)
-            if (next >= max) {
-                scrollState.scrollTo(0)
-            } else {
-                scrollState.scrollTo(next)
-            }
-        }
+    // Dp/second values tuned for legibility on showroom displays.
+    val velocity = when (config.speed) {
+        "slow" -> 45.dp
+        "fast" -> 140.dp
+        else -> 85.dp
     }
 
     Box(
@@ -2998,33 +3029,23 @@ fun TickerBar(config: TickerConfig, modifier: Modifier = Modifier) {
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.CenterStart
     ) {
-        Row(
+        Text(
+            text = config.text.trim(),
+            color = fg,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
             modifier = Modifier
-                .fillMaxSize()
-                .horizontalScroll(scrollState, enabled = false),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = config.text,
-                color = fg,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Visible
-            )
-            Box(modifier = Modifier.width(spacerDp))
-            Text(
-                text = config.text,
-                color = fg,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Visible
-            )
-            Box(modifier = Modifier.width(spacerDp))
-        }
+                .fillMaxWidth()
+                .basicMarquee(
+                    iterations = Int.MAX_VALUE,
+                    repeatDelayMillis = 0,
+                    initialDelayMillis = 0,
+                    velocity = velocity
+                )
+        )
     }
 }
 

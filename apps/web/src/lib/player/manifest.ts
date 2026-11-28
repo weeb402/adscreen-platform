@@ -44,6 +44,7 @@ export type Manifest = {
   paused?: boolean;
   orientation?: string;
   is_muted?: boolean;
+  muted?: boolean;
   kiosk_desired?: boolean;
   items?: ManifestItem[];
   error?: { code?: string; message?: string };
@@ -80,7 +81,8 @@ export function normalizeManifest(manifest: Manifest): Manifest {
   return {
     ...manifest,
     orientation: normalizeOrientation(manifest.orientation),
-    is_muted: manifest.is_muted !== false,
+    is_muted: Boolean(manifest.muted ?? manifest.is_muted),
+    muted: Boolean(manifest.muted ?? manifest.is_muted),
     items: items.map((item, index) => {
       const seconds =
         typeof item.duration_seconds === "number" && item.duration_seconds > 0
@@ -129,13 +131,14 @@ export async function resolveManifestForDevice(
   try {
     let query = supabase
       .from("devices")
-      .select("hardware_info, orientation, is_muted")
+      .select("hardware_info, orientation, muted, is_muted")
       .eq("id", deviceId);
     if (orgId) query = query.eq("org_id", orgId);
     const { data: deviceRow } = await query.maybeSingle();
     const settings = deviceRow as {
       hardware_info?: unknown;
       orientation?: string | null;
+      muted?: boolean | null;
       is_muted?: boolean | null;
     } | null;
     hardwareInfo = settings?.hardware_info ?? null;
@@ -144,7 +147,14 @@ export async function resolveManifestForDevice(
     // still returns orientation for backwards compatibility.
     if (settings) {
       manifest.orientation = normalizeOrientation(settings.orientation);
-      manifest.is_muted = settings.is_muted !== false;
+      const muted =
+        typeof settings.muted === "boolean"
+          ? settings.muted
+          : typeof settings.is_muted === "boolean"
+            ? settings.is_muted
+            : false;
+      manifest.muted = muted;
+      manifest.is_muted = muted;
     }
   } catch {
     // Ticker/sync metadata is optional; the manifest still plays.
@@ -176,7 +186,8 @@ export function buildManifestEtag(
     playlist_id_count: (manifest.items || []).length,
     paused: Boolean(manifest.paused),
     orientation: manifest.orientation ?? "portrait",
-    is_muted: manifest.is_muted !== false,
+    is_muted: Boolean(manifest.muted ?? manifest.is_muted),
+    muted: Boolean(manifest.muted ?? manifest.is_muted),
     kiosk_desired: Boolean(manifest.kiosk_desired),
     sync_group_id: syncMeta.syncGroupId,
     playlist_started_at: syncMeta.playlistStartedAt,

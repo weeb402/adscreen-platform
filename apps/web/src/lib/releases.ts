@@ -84,27 +84,27 @@ export const ANDROID_RELEASES: AndroidRelease[] = [
   defineRelease({
     version: "1.4.0-test",
     versionCode: 12,
-    releaseDate: "2026-11-26",
+    releaseDate: "2026-11-28",
     badge: "Latest • Recommended",
-    buildType: "Debug",
+    buildType: "Signed Release (R8 Hardened)",
     bestFor:
       "Multi-version QA teams validating the P0-hardened, unpinned player on current Android 7.0-16 hardware.",
     highlights: [
-      "P0-hardened debug build with every OTA update entry point and screen-pinning helper short-circuited for multi-version testing.",
-      "Triggers immediate manifest sync after pairing and after every heartbeat while playlist is empty, so assigned ads appear without long waits.",
-      "Waiting screen always shows a high-contrast Build/Sync status box and holds Wi-Fi/Wake locks to prevent offline-while-waiting.",
+      "Signed release build with every OTA update entry point and screen-pinning helper short-circuited for multi-version testing.",
+      "A high-contrast basicMarquee ticker, persisted remote mute, and a clean transfer footer once media downloads finish.",
+      "Faster media sync with 302 redirects, asset-ID download dedupe, and exact analytics beyond the 1,000-row API cap.",
       "Built for Android 7.0+ (minSdk 24) and signed with the persistent production release key (b250d635…), so replacing an existing install never fails with a signature mismatch.",
     ],
     improvementsOverPrevious: [
-      "Adds the P0 security and enrollment hardening from the current player baseline while keeping OTA and Lock Task behavior paused.",
-      "Makes Ready-Waiting-for-Content diagnosable on-device (v1.4.0-test-b2 build/sync status) and reduces offline/idle stalls while waiting for ads.",
+      "Adds session-based ON/OFF uptime, ticker persistence, and remote mute alongside the current P0 security hardening while keeping OTA and Lock Task behavior paused.",
+      "Makes Ready-Waiting-for-Content diagnosable on-device and reduces offline/idle stalls while waiting for ads.",
     ],
-    sizeBytes: 16395771,
-    sha256: "574f88391ed927e8823b1e88c571c43c788746c1ed678f6790f34eff04d85fc3",
+    sizeBytes: 3892058,
+    sha256: "905cf4d1f6200c31548587ad56c04a2839052e32c6ae777851402806177ad72e",
     downloadAvailable: true,
     filterTags: ["latest", "sync"],
     installNote:
-      "Debug build for QA only, signed with the production release key (b250d635…) so upgrades do not hit a signature mismatch. OTA updates and screen pinning are intentionally disabled; do not deploy to production panels.",
+      "Signed release build for QA, using the production release key (b250d635…) so upgrades do not hit a signature mismatch. OTA updates and screen pinning are intentionally disabled; do not deploy to production panels.",
   }),
   defineRelease({
     version: "1.3.5",

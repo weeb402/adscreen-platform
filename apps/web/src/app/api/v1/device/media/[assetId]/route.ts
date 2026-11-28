@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyDeviceToken, deviceAuthErrorPayload } from "@/lib/device/auth";
+import { getStorageProvider } from "@/lib/storage/provider";
 
 export const dynamic = "force-dynamic";
 
@@ -62,36 +63,44 @@ export async function GET(
     );
   }
 
-  const { data: blob, error: downloadError } = await supabase.storage
-    .from("media")
-    .download(targetPath);
-
-  if (downloadError || !blob) {
+  // Never pipe multi-MB media through a Vercel Function. Issue a short-lived
+  // signed (or configured public) object URL instead; OkHttp follows 302s.
+  const storage = getStorageProvider();
+  let redirectUrl: string | null = null;
+  try {
+    redirectUrl = storage.getPublicDownloadUrl(targetPath);
+    if (!redirectUrl) redirectUrl = await storage.getSignedDownloadUrl(targetPath, 300);
+  } catch (signError) {
     return NextResponse.json(
       {
         error: {
-          code: "STORAGE_DOWNLOAD_FAILED",
-          message: downloadError?.message || "Failed to download media",
+          code: "STORAGE_SIGN_FAILED",
+          message:
+            signError instanceof Error ? signError.message : "Failed to sign media URL",
         },
       },
       { status: 502 }
     );
   }
 
-  const contentType =
-    (typeof media.mime_type === "string" && media.mime_type.trim()) ||
-    blob.type ||
-    "application/octet-stream";
-
-  const headers = new Headers();
-  headers.set("Content-Type", contentType);
-  if (typeof media.size_bytes === "number" && media.size_bytes > 0) {
-    headers.set("Content-Length", String(media.size_bytes));
-  } else if (typeof blob.size === "number" && blob.size > 0) {
-    headers.set("Content-Length", String(blob.size));
+  if (!redirectUrl) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "STORAGE_DOWNLOAD_FAILED",
+          message: "No download URL is available for this asset",
+        },
+      },
+      { status: 502 }
+    );
   }
-  headers.set("Cache-Control", "private, max-age=3600");
-  headers.set("X-Content-Type-Options", "nosniff");
 
-  return new NextResponse(blob.stream(), { status: 200, headers });
+  return new NextResponse(null, {
+    status: 302,
+    headers: {
+      Location: redirectUrl,
+      "Cache-Control": "private, max-age=300",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }

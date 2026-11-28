@@ -8,6 +8,12 @@ import {
   normalizePlanStatus,
 } from "@/lib/billing/plans";
 import { CLIENT_STORAGE_QUOTA_BYTES } from "@/lib/media/limits";
+import {
+  getTickerFromHardwareInfo,
+  normalizeTickerColor,
+  normalizeTickerSpeed,
+} from "@/lib/media/client-ads";
+import { resolveDeviceMuted } from "@/lib/device/settings";
 import crypto from "node:crypto";
 import {
   ClientOrganization,
@@ -26,6 +32,21 @@ function lastHeartbeatAt(device: {
   last_seen_at?: string | null;
 }) {
   return device.last_heartbeat_at || device.last_seen_at || null;
+}
+
+function tickerFromDeviceRow(device: Record<string, unknown>) {
+  const base = getTickerFromHardwareInfo(device.hardware_info);
+  return {
+    enabled:
+      typeof device.ticker_enabled === "boolean" ? device.ticker_enabled : base.enabled,
+    text:
+      typeof device.ticker_text === "string"
+        ? device.ticker_text.slice(0, 300)
+        : base.text,
+    bg_color: normalizeTickerColor(device.ticker_bg_color, base.bg_color),
+    text_color: normalizeTickerColor(device.ticker_text_color, base.text_color),
+    speed: normalizeTickerSpeed(device.ticker_speed ?? base.speed),
+  };
 }
 
 export type QueryIssue = {
@@ -279,13 +300,21 @@ export async function getAdminAllScreensList(): Promise<{
   const admin = createAdminClient();
   const issues: QueryIssue[] = [];
 
-  const [devicesResult, orgsResult] = await Promise.all([
-    admin
+  let devicesResult = await admin
+    .from("devices")
+    .select(
+      "id, org_id, name, os, status, orientation, muted, is_muted, ticker_enabled, ticker_text, ticker_bg_color, ticker_text_color, ticker_speed, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at"
+    )
+    .order("created_at", { ascending: false });
+  if (devicesResult.error) {
+    devicesResult = (await admin
       .from("devices")
-      .select("id, org_id, name, os, status, orientation, is_muted, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at")
-      .order("created_at", { ascending: false }),
-    admin.from("organizations").select("id, name"),
-  ]);
+      .select(
+        "id, org_id, name, os, status, orientation, is_muted, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at"
+      )
+      .order("created_at", { ascending: false })) as unknown as typeof devicesResult;
+  }
+  const [orgsResult] = await Promise.all([admin.from("organizations").select("id, name")]);
 
   if (devicesResult.error) issues.push(toQueryIssue("admin.devices", devicesResult.error));
   if (orgsResult.error) issues.push(toQueryIssue("admin.organizations", orgsResult.error));
@@ -326,7 +355,9 @@ export async function getAdminAllScreensList(): Promise<{
       kiosk_active: d.kiosk_active,
       kiosk_desired: d.kiosk_desired,
       orientation: normalizeDeviceOrientation(d.orientation),
-      is_muted: d.is_muted !== false,
+      muted: resolveDeviceMuted(d as Record<string, unknown>),
+      is_muted: resolveDeviceMuted(d as Record<string, unknown>),
+      ticker: tickerFromDeviceRow(d as Record<string, unknown>),
       last_seen_at: d.last_seen_at,
       last_heartbeat_at: d.last_heartbeat_at,
       app_version: d.app_version || "1.0.0",
@@ -471,7 +502,9 @@ export async function getClientPortalData({
         kiosk_active: d.kiosk_active,
         kiosk_desired: d.kiosk_desired,
         orientation: normalizeDeviceOrientation(d.orientation),
-        is_muted: d.is_muted !== false,
+        muted: resolveDeviceMuted(d as Record<string, unknown>),
+        is_muted: resolveDeviceMuted(d as Record<string, unknown>),
+        ticker: tickerFromDeviceRow(d as Record<string, unknown>),
         last_seen_at: d.last_seen_at,
         last_heartbeat_at: d.last_heartbeat_at,
         app_version: d.app_version || "1.0.0",

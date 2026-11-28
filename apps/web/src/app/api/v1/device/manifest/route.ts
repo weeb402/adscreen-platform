@@ -14,6 +14,7 @@ import {
   getTickerFromHardwareInfo,
 } from "@/lib/media/client-ads";
 import { getStorageProvider } from "@/lib/storage/provider";
+import { resolveDeviceMuted } from "@/lib/device/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -131,12 +132,41 @@ export async function GET(request: NextRequest) {
     process.env.NEXT_PUBLIC_SITE_URL || request.nextUrl.origin
   ).replace(/\/+$/, "");
 
-  const { data: deviceRow, error: deviceError } = await supabase
+  type DeviceSettingsRow = {
+    id: string;
+    org_id: string;
+    name: string;
+    hardware_info: unknown;
+    orientation: string | null;
+    muted?: boolean | null;
+    is_muted?: boolean | null;
+    ticker_enabled?: boolean | null;
+    ticker_text?: string | null;
+    paused: boolean | null;
+    kiosk_desired: boolean | null;
+    status: string | null;
+  };
+
+  // Schema-resilient read: older environments without the new mute/ticker
+  // columns still serve a manifest from hardware_info + is_muted.
+  let deviceQueryResult = await supabase
     .from("devices")
-    .select("id, org_id, name, hardware_info, orientation, is_muted, paused, kiosk_desired, status")
+    .select(
+      "id, org_id, name, hardware_info, orientation, muted, is_muted, ticker_enabled, ticker_text, paused, kiosk_desired, status"
+    )
     .eq("id", device.id)
     .eq("org_id", device.org_id)
     .maybeSingle();
+  if (deviceQueryResult.error) {
+    deviceQueryResult = (await supabase
+      .from("devices")
+      .select("id, org_id, name, hardware_info, orientation, is_muted, paused, kiosk_desired, status")
+      .eq("id", device.id)
+      .eq("org_id", device.org_id)
+      .maybeSingle()) as typeof deviceQueryResult;
+  }
+  const deviceRow = deviceQueryResult.data as unknown as DeviceSettingsRow | null;
+  const deviceError = deviceQueryResult.error;
 
   if (deviceError) {
     return NextResponse.json(
@@ -165,7 +195,19 @@ export async function GET(request: NextRequest) {
   }
 
   const syncMeta = getSyncMetaFromHardwareInfo(deviceRow.hardware_info);
-  const ticker = getTickerFromHardwareInfo(deviceRow.hardware_info);
+  const hardwareTicker = getTickerFromHardwareInfo(deviceRow.hardware_info);
+  const muted = resolveDeviceMuted(deviceRow as Record<string, unknown>);
+  const ticker = {
+    ...hardwareTicker,
+    enabled:
+      typeof (deviceRow as Record<string, unknown>).ticker_enabled === "boolean"
+        ? Boolean((deviceRow as Record<string, unknown>).ticker_enabled)
+        : hardwareTicker.enabled,
+    text:
+      typeof (deviceRow as Record<string, unknown>).ticker_text === "string"
+        ? String((deviceRow as Record<string, unknown>).ticker_text).slice(0, 300)
+        : hardwareTicker.text,
+  };
 
   // Query the exact synced-group assignment table used by /client.
   const { data: fallback, error: fallbackError } = await supabase
@@ -275,7 +317,8 @@ export async function GET(request: NextRequest) {
       playlist_id: playlistId,
       paused: Boolean(deviceRow.paused),
       orientation: normalizeOrientation(deviceRow.orientation),
-      is_muted: deviceRow.is_muted !== false,
+      is_muted: muted,
+      muted,
       kiosk_desired: deviceRow.kiosk_desired !== false,
       items,
     };
@@ -342,6 +385,11 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  // Both resolver branches must report the canonical mute state so a toggle
+  // applies on the very next heartbeat or manifest refresh.
+  manifest.muted = muted;
+  manifest.is_muted = muted;
+
   const etag = buildManifestEtag(manifest, syncMeta, ticker);
   const clientEtag = request.headers.get("if-none-match");
   if (clientEtag && clientEtag === etag) {
@@ -349,7 +397,7 @@ export async function GET(request: NextRequest) {
       status: 304,
       headers: {
         ETag: etag,
-        "Cache-Control": "private, no-cache, no-transform",
+        "Cache-Control": "private, no-store, max-age=0",
       },
     });
   }
@@ -361,7 +409,14 @@ export async function GET(request: NextRequest) {
     server_now_ms: Date.now(),
     sync_group_id: syncMeta.syncGroupId,
     playlist_started_at_ms: toEpochMs(syncMeta.playlistStartedAt),
+    muted,
+    is_muted: muted,
     ticker,
+    // Top-level aliases keep older players and diagnostics in sync with the
+    // nested ticker object.
+    ticker_enabled: ticker.enabled,
+    ticker_text: ticker.text,
+    ticker_speed: ticker.speed,
   };
 
   await supabase
@@ -377,7 +432,7 @@ export async function GET(request: NextRequest) {
     status: 200,
     headers: {
       ETag: etag,
-      "Cache-Control": "private, no-cache, no-transform",
+      "Cache-Control": "private, no-store, max-age=0",
     },
   });
 }
