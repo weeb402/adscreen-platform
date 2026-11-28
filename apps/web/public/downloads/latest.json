@@ -23,21 +23,22 @@
             "highlights": [
                 "P0-hardened debug build with every OTA update entry point and screen-pinning helper short-circuited for multi-version testing.",
                 "Triggers immediate manifest sync after pairing and after every heartbeat while playlist is empty, so assigned ads appear without long waits.",
-                "Waiting screen always shows a high-contrast Build/Sync status box and holds Wi-Fi/Wake locks to prevent offline-while-waiting."
+                "Waiting screen always shows a high-contrast Build/Sync status box and holds Wi-Fi/Wake locks to prevent offline-while-waiting.",
+                "Built for Android 7.0+ (minSdk 24) and signed with the persistent production release key (b250d635…), so replacing an existing install never fails with a signature mismatch."
             ],
             "improvementsOverPrevious": [
                 "Adds the P0 security and enrollment hardening from the current player baseline while keeping OTA and Lock Task behavior paused.",
                 "Makes Ready-Waiting-for-Content diagnosable on-device (v1.4.0-test-b2 build/sync status) and reduces offline/idle stalls while waiting for ads."
             ],
             "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.4.0-test.apk",
-            "sizeBytes": 17070021,
-            "sha256": "5c36ddb7250c7c3bf22466e868e93f745b71c3bb74ceeb9bab89e9fb5948a3e3",
+            "sizeBytes": 16395771,
+            "sha256": "574f88391ed927e8823b1e88c571c43c788746c1ed678f6790f34eff04d85fc3",
             "downloadAvailable": true,
             "filterTags": [
                 "latest",
                 "sync"
             ],
-            "installNote": "Debug build for QA only. OTA updates and screen pinning are intentionally disabled; do not deploy to production panels."
+            "installNote": "Debug build for QA only, signed with the production release key (b250d635…) so upgrades do not hit a signature mismatch. OTA updates and screen pinning are intentionally disabled; do not deploy to production panels."
         },
         {
             "version": "1.3.5",

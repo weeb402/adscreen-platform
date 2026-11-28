@@ -68,4 +68,8 @@ yarn-error.log*
 pnpm-debug.log*
 *.log
 
-# Release signing material is supplied exclusively through CI/CD secrets.
+# The AdScreen production key is versioned in this private repository so every
+# local and CI APK build produces the exact same signature.
+!apps/android/keystore/
+!apps/android/keystore/adscreen-release.jks
+!apps/android/keystore/keystore.properties

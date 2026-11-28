@@ -2,13 +2,14 @@
 set -euo pipefail
 
 # Build and verify a signed AdScreen production APK.
-# Required (all supplied as environment variables / CI secrets):
+# Required:
 #   ADSCREEN_SERVER_URL        Public HTTPS URL of the deployed web app
-#   ADSCREEN_KEYSTORE_FILE     Path to the release .jks (outside Git)
+# Optional (defaults to apps/android/keystore/keystore.properties so every
+# build uses the same persistent production key; CI secrets can override):
+#   ADSCREEN_KEYSTORE_FILE     Path to the release .jks
 #   ADSCREEN_KEYSTORE_PASSWORD Keystore password
 #   ADSCREEN_KEY_ALIAS         Signing key alias
 #   ADSCREEN_KEY_PASSWORD      Signing key password
-# Optional:
 #   JAVA_HOME                  JDK 21 installation
 #   ANDROID_HOME               Android SDK root
 
@@ -23,10 +24,10 @@ die() {
 }
 
 : "${ADSCREEN_SERVER_URL:?Set ADSCREEN_SERVER_URL to the live HTTPS web URL}"
-: "${ADSCREEN_KEYSTORE_FILE:?Set ADSCREEN_KEYSTORE_FILE to the signing keystore path}"
-: "${ADSCREEN_KEYSTORE_PASSWORD:?Set ADSCREEN_KEYSTORE_PASSWORD from CI/CD secrets}"
-: "${ADSCREEN_KEY_ALIAS:?Set ADSCREEN_KEY_ALIAS from CI/CD secrets}"
-: "${ADSCREEN_KEY_PASSWORD:?Set ADSCREEN_KEY_PASSWORD from CI/CD secrets}"
+
+# Gradle falls back to keystore/keystore.properties for any signing value that
+# is not supplied through the environment.
+ADSCREEN_KEYSTORE_FILE="${ADSCREEN_KEYSTORE_FILE:-keystore/adscreen-release.jks}"
 
 ADSCREEN_SERVER_URL="${ADSCREEN_SERVER_URL%/}"
 
@@ -35,8 +36,8 @@ ADSCREEN_SERVER_URL="${ADSCREEN_SERVER_URL%/}"
 [[ "${ADSCREEN_SERVER_URL}" =~ localhost|127\.0\.0\.1|0\.0\.0\.0|10\.0\.2\.2|\[::1\] ]] && die \
   "ADSCREEN_SERVER_URL must not point to a localhost/emulator host."
 
-[[ -f "${ADSCREEN_KEYSTORE_FILE}" ]] || die \
-  "Signing keystore not found at ${ADSCREEN_KEYSTORE_FILE}. Signing material must live outside Git."
+[[ -f "${ANDROID_DIR}/${ADSCREEN_KEYSTORE_FILE}" || -f "${ADSCREEN_KEYSTORE_FILE}" ]] || die \
+  "Signing keystore not found at ${ADSCREEN_KEYSTORE_FILE}."
 
 # Resolve a JDK 21 install without pinning a machine-specific path in Gradle.
 if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME}/bin/java" ]]; then

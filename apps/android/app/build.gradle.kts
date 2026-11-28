@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -9,16 +11,26 @@ android {
     namespace = "com.adscreen.player"
     compileSdk = 35
 
-    // Release signing material is never committed. CI/CD injects these values
-    // as secrets through environment variables only; there is no on-disk
-    // keystore.properties fallback.
-    fun signingValue(envName: String): String? =
+    // One persistent production key signs every APK (debug and release, local
+    // and CI) so sideloaded upgrades never fail with a signature mismatch.
+    // CI/CD can still override the checked-in material with the same secrets.
+    val persistentKeystore = rootProject.file("keystore/adscreen-release.jks")
+    val releaseKeystoreProperties = Properties().apply {
+        val propertiesFile = rootProject.file("keystore/keystore.properties")
+        if (propertiesFile.exists()) {
+            propertiesFile.inputStream().use { load(it) }
+        }
+    }
+    fun signingValue(propertyName: String, envName: String): String? =
         System.getenv(envName)?.takeIf { it.isNotBlank() }
+            ?: releaseKeystoreProperties.getProperty(propertyName)?.takeIf { it.isNotBlank() }
 
-    val releaseStoreFile = signingValue("ADSCREEN_KEYSTORE_FILE")
-    val releaseStorePassword = signingValue("ADSCREEN_KEYSTORE_PASSWORD")
-    val releaseKeyAlias = signingValue("ADSCREEN_KEY_ALIAS")
-    val releaseKeyPassword = signingValue("ADSCREEN_KEY_PASSWORD")
+    val releaseStoreFile =
+        signingValue("storeFile", "ADSCREEN_KEYSTORE_FILE")
+            ?: "keystore/adscreen-release.jks".takeIf { persistentKeystore.exists() }
+    val releaseStorePassword = signingValue("storePassword", "ADSCREEN_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = signingValue("keyAlias", "ADSCREEN_KEY_ALIAS")
+    val releaseKeyPassword = signingValue("keyPassword", "ADSCREEN_KEY_PASSWORD")
     val releaseKeystore = releaseStoreFile?.let { rootProject.file(it) }
     val releaseSigningReady =
         releaseStoreFile != null &&
@@ -45,16 +57,18 @@ android {
         }
     }
 
-    if (releaseTaskRequested && !releaseSigningReady) {
+    if (!releaseSigningReady) {
         throw GradleException(
-            "Release signing is not configured. Set ADSCREEN_KEYSTORE_FILE, " +
-                "ADSCREEN_KEYSTORE_PASSWORD, ADSCREEN_KEY_ALIAS, and " +
-                "ADSCREEN_KEY_PASSWORD from CI/CD secrets."
+            "Persistent signing key is missing. Expected " +
+                "keystore/adscreen-release.jks with keystore/keystore.properties, " +
+                "or ADSCREEN_KEYSTORE_FILE, ADSCREEN_KEYSTORE_PASSWORD, " +
+                "ADSCREEN_KEY_ALIAS, and ADSCREEN_KEY_PASSWORD from CI/CD secrets."
         )
     }
 
     defaultConfig {
         applicationId = "com.adscreen.player"
+        // Android 7.0 (API 24) is the oldest supported signage OS.
         minSdk = 24
         targetSdk = 35
         versionCode = 11
@@ -112,15 +126,10 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             isDebuggable = true
-            // Debug builds use the release key when CI signing secrets are
-            // available so OTA upgrades stay signature-compatible. Otherwise
-            // the standard Android debug keystore is used.
-            signingConfig =
-                if (releaseSigningReady) {
-                    signingConfigs.getByName("release")
-                } else {
-                    signingConfigs.getByName("debug")
-                }
+            // QA/sideload builds must carry the same signature as production,
+            // otherwise replacing an existing install fails with
+            // "App not installed" because of a certificate mismatch.
+            signingConfig = signingConfigs.getByName("release")
             // Public sideload builds point at the hosted production backend by
             // default so a freshly installed APK can pair immediately. Local
             // emulator development can override this with

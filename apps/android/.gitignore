@@ -6,10 +6,13 @@ local.properties
 captures/
 .cxx/
 
-# Android signing material is supplied only through environment variables/CI
-# secrets. These files must never be committed.
+# Generic signing material stays ignored; the AdScreen production keystore and
+# its properties are intentionally versioned so all APK builds share one key.
 *.jks
 *.keystore
 *.pfx
 keystore.properties
 keystore/
+!keystore/
+!keystore/adscreen-release.jks
+!keystore/keystore.properties
