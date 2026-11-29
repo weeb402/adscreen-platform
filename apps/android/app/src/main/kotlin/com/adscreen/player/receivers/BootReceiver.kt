@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import com.adscreen.player.core.network.ConnectivityStateStore
 import com.adscreen.player.core.network.WifiAutoConnector
 import com.adscreen.player.player.PlayerActivity
 
@@ -17,6 +18,17 @@ class BootReceiver : BroadcastReceiver() {
         if (action !in BOOT_ACTIONS) return
 
         Log.i(TAG, "Boot event received ($action). Recovering Wi-Fi and launching player...")
+
+        // Persist the first boot/activation timestamp before any network work.
+        // Device-protected storage is available even for LOCKED_BOOT_COMPLETED,
+        // and "first write wins" keeps this as the original activation time.
+        try {
+            val activatedAt = ConnectivityStateStore(context.applicationContext)
+                .ensureActivatedAt()
+            Log.i(TAG, "Activation timestamp: $activatedAt")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not persist activation timestamp at boot", e)
+        }
 
         // Many commercial signage panels power on with Wi-Fi disabled and no
         // operator on site. Reclaim the radio before the player starts so the

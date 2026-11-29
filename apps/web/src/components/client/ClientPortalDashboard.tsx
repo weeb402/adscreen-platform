@@ -49,6 +49,7 @@ import {
   TickerSettings,
 } from "@/lib/types/saas";
 import { ProofOfPlayCard } from "@/components/analytics/ProofOfPlayCard";
+import { DeviceConnectivityBadges } from "@/components/device/DeviceConnectivityBadges";
 import { TutorialVideoPlayer } from "@/components/TutorialVideoPlayer";
 import {
   CLIENT_UPLOAD_MAX_BYTES,
@@ -1131,6 +1132,8 @@ export function ClientPortalDashboard({
                       </div>
                     </div>
 
+                    <DeviceConnectivityBadges device={screen} />
+
                     <div className="mt-3 rounded-xl border border-neutral-800 bg-neutral-950/60 p-2">
                       <div className="mb-1.5 text-[9px] font-bold uppercase tracking-wider text-neutral-500">
                         Last Screen Preview
@@ -1575,6 +1578,7 @@ export function ClientPortalDashboard({
                                 {summaryPill(screen.id)}
                               </span>
                             </div>
+                            <DeviceConnectivityBadges device={screen} compact />
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <div className="inline-flex items-center gap-1.5 text-xs text-neutral-400">

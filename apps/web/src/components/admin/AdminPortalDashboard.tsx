@@ -45,6 +45,7 @@ import {
 import { sendDeviceCommand } from "@/app/devices/actions";
 import { ClientOrganization, StandeeDevice, AuditEvent } from "@/lib/types/saas";
 import { ProofOfPlayCard } from "@/components/analytics/ProofOfPlayCard";
+import { DeviceConnectivityBadges } from "@/components/device/DeviceConnectivityBadges";
 
 interface AdminPortalProps {
   metrics: {
@@ -731,6 +732,7 @@ export function AdminPortalDashboard({
                       <th className="py-3.5 px-5">Platform &amp; Resolution</th>
                       <th className="py-3.5 px-5">Last Screen Preview</th>
                       <th className="py-3.5 px-5">State</th>
+                      <th className="py-3.5 px-5">Connectivity</th>
                       <th className="py-3.5 px-5">Kiosk Lock</th>
                       <th className="py-3.5 px-5">Last Heartbeat</th>
                       <th className="py-3.5 px-5 text-right">Master Controls</th>
@@ -791,6 +793,9 @@ export function AdminPortalDashboard({
                             />
                             <span className="capitalize">{d.state}</span>
                           </span>
+                        </td>
+                        <td className="py-4 px-5 min-w-[320px]">
+                          <DeviceConnectivityBadges device={d} compact />
                         </td>
                         <td className="py-4 px-5">
                           <span

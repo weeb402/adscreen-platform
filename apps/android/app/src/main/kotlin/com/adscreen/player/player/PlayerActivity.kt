@@ -8,10 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.content.pm.ActivityInfo
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.PowerManager
@@ -75,6 +71,9 @@ import com.adscreen.player.core.analytics.TelemetryCredentials
 import com.adscreen.player.core.crypto.EmergencyRecoveryVerifier
 import com.adscreen.player.core.crypto.KeyStoreManager
 import com.adscreen.player.core.crypto.PinVerifier
+import com.adscreen.player.core.network.ConnectivityMonitor
+import com.adscreen.player.core.network.ConnectivityStateStore
+import com.adscreen.player.core.network.HeartbeatContext
 import com.adscreen.player.core.update.ApkInstaller
 import com.adscreen.player.core.update.AppUpdateManager
 import com.adscreen.player.core.update.AvailableUpdate
@@ -89,6 +88,7 @@ import com.adscreen.player.data.cache.MediaCacheManager
 import com.adscreen.player.data.db.LocalDatabase
 import com.adscreen.player.data.model.EventsBatchRequest
 import com.adscreen.player.data.model.HeartbeatRequest
+import com.adscreen.player.data.model.HeartbeatResponse
 import com.adscreen.player.data.model.ManifestItem
 import com.adscreen.player.data.model.ManifestResponse
 import com.adscreen.player.data.model.TickerConfig
@@ -200,6 +200,8 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var kioskManager: KioskManager
     private lateinit var appUpdateManager: AppUpdateManager
     private lateinit var telemetryTracker: PlaybackTelemetryTracker
+    private lateinit var connectivityStateStore: ConnectivityStateStore
+    private lateinit var connectivityMonitor: ConnectivityMonitor
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -257,7 +259,6 @@ class PlayerActivity : ComponentActivity() {
     private var dismissedUpdateVersionCode = 0
     private var unpairedHandled = false
     private var updateCheckJob: Job? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val silentUpdateInProgress = AtomicBoolean(false)
     private lateinit var wifiAutoConnector: WifiAutoConnector
     private val manifestSyncMutex = Mutex()
@@ -317,22 +318,43 @@ class PlayerActivity : ComponentActivity() {
         wifiAutoConnector.startWatchdog(lifecycleScope)
         BootReceiver.scheduleWifiWatchdog(applicationContext)
 
+        connectivityStateStore = ConnectivityStateStore(applicationContext)
+        val activationIso = connectivityStateStore.ensureActivatedAt()
+        Log.i(TAG, "Player start activation timestamp: $activationIso")
+
         telemetryTracker = PlaybackTelemetryTracker(
             context = applicationContext,
             apiClient = apiClient,
             localDb = localDb,
-            credentials = {
-                val deviceId = keyStoreManager.getDeviceId()
-                val secret = keyStoreManager.getDeviceSecret()
-                if (deviceId.isNullOrBlank() || secret.isNullOrBlank()) {
-                    null
-                } else {
-                    TelemetryCredentials(keyStoreManager.getServerUrl(), deviceId, secret)
-                }
-            },
-            isOnline = { wifiAutoConnector.hasValidatedInternet() }
+            credentials = { currentTelemetryCredentials() },
+            // Capabilities alone are not proof of internet. Only the monitor's
+            // HTTPS-verified fact may unlock proof-of-play uploads.
+            isOnline = { connectivityStateStore.read().hasInternet }
         )
         telemetryTracker.start(lifecycleScope)
+
+        // Single source of truth for Wi-Fi/internet facts. Every candidate
+        // network must pass the 5s HTTPS /api/health probe; on first success
+        // this sends an urgent heartbeat, drains proof-of-play with backoff and
+        // pulls a fresh manifest. While Wi-Fi stays up but the probe fails,
+        // it retries every 30 seconds.
+        connectivityMonitor = ConnectivityMonitor(
+            context = applicationContext,
+            apiClient = apiClient,
+            store = connectivityStateStore,
+            credentials = { currentTelemetryCredentials() },
+            heartbeatContext = { buildHeartbeatContext() },
+            onHeartbeat = { response -> applyHeartbeatResponse(response) },
+            onVerifiedFlush = {
+                telemetryTracker.flushAllWithBackoff()
+                currentTelemetryCredentials()?.let { creds ->
+                    flushTelemetry(creds.serverUrl, creds.deviceId, creds.deviceSecret)
+                }
+                forceSyncNow("internet-verified")
+            },
+            onUnpaired = { handleUnpaired() }
+        )
+        connectivityMonitor.start(lifecycleScope)
 
         kioskManager.recordAppStart()
         tickerState.value = loadCachedTicker()
@@ -769,7 +791,9 @@ class PlayerActivity : ComponentActivity() {
         startUpdateCheckLoop()
         scheduleHourlyUpdateWorker()
         */
-        registerNetworkUpdateTrigger()
+        // Network reactions are owned by ConnectivityMonitor: it only treats a
+        // network as online after the HTTPS probe succeeds, so no duplicate
+        // capabilities-based trigger can flush stale/offline queues.
 
         // 5. Periodic low-resolution screen preview upload (does not block ads).
         startSnapshotLoop()
@@ -857,43 +881,6 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             delay(5_000)
             checkForUpdates(silentIfDeviceOwner = true)
-        }
-    }
-
-    private fun registerNetworkUpdateTrigger() {
-        try {
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    /* OTA_DISABLED_FOR_VERSION_TESTING
-                    triggerImmediateUpdateCheck()
-                    */
-                }
-                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    ) {
-                        // Internet just came back: re-fetch an uncached manifest
-                        // immediately so every screen recomputes serverClockOffsetMs
-                        // and jumps to the exact shared positionInLoopMs.
-                        forceSyncNow("wifi-validated")
-                        lifecycleScope.launch(Dispatchers.IO) {
-                            telemetryTracker.flush()
-                        }
-                        /* OTA_DISABLED_FOR_VERSION_TESTING
-                        triggerImmediateUpdateCheck()
-                        */
-                    }
-                }
-            }
-            val request = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                .build()
-            cm.registerNetworkCallback(request, callback)
-            networkCallback = callback
-        } catch (_: Exception) {
-            // Best effort; periodic checks and WorkManager still cover updates.
         }
     }
 
@@ -1798,13 +1785,20 @@ class PlayerActivity : ComponentActivity() {
                     val currentItemTitle = activePlaylist.getOrNull(currentItemIndex.intValue)?.title
 
                     val playbackState = withContext(Dispatchers.Main) { computePlaybackState() }
+                    val connectivity = connectivityMonitor.snapshot()
                     val heartbeatReq = HeartbeatRequest(
                         appVersion = BuildConfig.VERSION_NAME,
                         kioskCapability = kioskManager.detectCapability().apiValue,
                         kioskActive = kioskManager.isKioskActive(),
                         currentItem = currentItemTitle,
                         storageFreeBytes = freeBytes,
-                        playbackState = playbackState
+                        playbackState = playbackState,
+                        activatedAt = connectivity.activatedAt,
+                        wifiConnected = connectivity.wifiConnected,
+                        wifiConnectedAt = connectivity.wifiConnectedAt,
+                        hasInternet = connectivity.hasInternet,
+                        internetVerifiedAt = connectivity.internetVerifiedAt,
+                        eventType = "heartbeat"
                     )
 
                     val hbResult = apiClient.heartbeat(serverUrl, deviceId, secret, heartbeatReq)
@@ -1812,30 +1806,7 @@ class PlayerActivity : ComponentActivity() {
                         handleUnpaired()
                         return@launch
                     }
-                    val hb = hbResult.getOrNull()
-                    if (hb != null) {
-                        withContext(Dispatchers.Main) {
-                            isPausedState.value = hb.paused
-                            hb.effectiveMuted?.let { muted -> applyRemoteMute(muted) }
-
-                            // Honor the server's persisted desired kiosk state.
-                            // The API always returns a boolean (never null), so
-                            // a missing field can no longer kick the device out
-                            // of kiosk mode.
-                            if (hb.kioskDesired && !technicianOverride) {
-                                if (!kioskManager.isKioskActive()) {
-                                    kioskManager.enterKiosk(this@PlayerActivity)
-                                }
-                            } else if (!technicianOverride && kioskManager.isKioskActive()) {
-                                kioskManager.exitKiosk(this@PlayerActivity)
-                            }
-                            isKioskActiveState.value = kioskManager.isKioskActive()
-                        }
-
-                        if (hb.commandsPending) {
-                            processPendingCommands(serverUrl, deviceId, secret)
-                        }
-                    }
+                    hbResult.getOrNull()?.let { applyHeartbeatResponse(it) }
 
                     // 2. Flush pending events & playback logs
                     flushTelemetry(serverUrl, deviceId, secret)
@@ -1854,6 +1825,51 @@ class PlayerActivity : ComponentActivity() {
                 }
                 delay(60000) // 60 seconds
             }
+        }
+    }
+
+    /** Fresh credentials for every telemetry call, so re-pairing never leaks. */
+    private suspend fun currentTelemetryCredentials(): TelemetryCredentials? {
+        val deviceId = keyStoreManager.getDeviceId()
+        val secret = keyStoreManager.getDeviceSecret()
+        if (deviceId.isNullOrBlank() || secret.isNullOrBlank()) return null
+        return TelemetryCredentials(keyStoreManager.getServerUrl(), deviceId, secret)
+    }
+
+    /** Kiosk/playback facts attached to urgent connectivity heartbeats. */
+    private fun buildHeartbeatContext(): HeartbeatContext {
+        val stat = StatFs(Environment.getDataDirectory().path)
+        return HeartbeatContext(
+            kioskCapability = kioskManager.detectCapability().apiValue,
+            kioskActive = kioskManager.isKioskActive(),
+            currentItem = activePlaylist.getOrNull(currentItemIndex.intValue)?.title,
+            storageFreeBytes = stat.availableBlocksLong * stat.blockSizeLong,
+            playbackState = computePlaybackState()
+        )
+    }
+
+    /** Shared by the 60s heartbeat and the monitor's urgent verification beat. */
+    private suspend fun applyHeartbeatResponse(hb: HeartbeatResponse) {
+        withContext(Dispatchers.Main) {
+            isPausedState.value = hb.paused
+            hb.effectiveMuted?.let { muted -> applyRemoteMute(muted) }
+
+            // Honor the server's persisted desired kiosk state. The API always
+            // returns a boolean (never null), so a missing field can no longer
+            // kick the device out of kiosk mode.
+            if (hb.kioskDesired && !technicianOverride) {
+                if (!kioskManager.isKioskActive()) {
+                    kioskManager.enterKiosk(this@PlayerActivity)
+                }
+            } else if (!technicianOverride && kioskManager.isKioskActive()) {
+                kioskManager.exitKiosk(this@PlayerActivity)
+            }
+            isKioskActiveState.value = kioskManager.isKioskActive()
+        }
+
+        if (hb.commandsPending) {
+            val creds = currentTelemetryCredentials() ?: return
+            processPendingCommands(creds.serverUrl, creds.deviceId, creds.deviceSecret)
         }
     }
 
@@ -2116,11 +2132,11 @@ class PlayerActivity : ComponentActivity() {
             if (::sharedExoPlayer.isInitialized) {
                 sharedExoPlayer.release()
             }
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            networkCallback?.let { cm.unregisterNetworkCallback(it) }
+            if (::connectivityMonitor.isInitialized) {
+                connectivityMonitor.stop()
+            }
         } catch (_: Exception) {
         } finally {
-            networkCallback = null
             super.onDestroy()
         }
     }

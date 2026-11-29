@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicLong
 private const val FLUSH_INTERVAL_MS = 30_000L
 private const val RUNTIME_TICK_MS = 10_000L
 private const val MAX_BATCH_SIZE = 100
+private val FLUSH_BACKOFF_MS = longArrayOf(1_000L, 2_000L, 4_000L)
 
 /**
  * Device credentials needed to upload an impression batch. Kept as a callback
@@ -226,7 +227,11 @@ class PlaybackTelemetryTracker(
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    coroutineScope.launch(Dispatchers.IO) { flush() }
+                    coroutineScope.launch(Dispatchers.IO) {
+                        // Capabilities alone are not internet: the monitor's
+                        // HTTPS-probe-verified flag is the only safe trigger.
+                        if (isOnline()) flush()
+                    }
                 }
 
                 override fun onCapabilitiesChanged(
@@ -234,7 +239,9 @@ class PlaybackTelemetryTracker(
                     networkCapabilities: NetworkCapabilities
                 ) {
                     if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                        coroutineScope.launch(Dispatchers.IO) { flush() }
+                        coroutineScope.launch(Dispatchers.IO) {
+                            if (isOnline()) flush()
+                        }
                     }
                 }
             }
@@ -344,6 +351,21 @@ class PlaybackTelemetryTracker(
             }
         } finally {
             flushMutex.unlock()
+        }
+    }
+
+    /**
+     * Drains every queued proof-of-play event to /api/device/proof-of-play with
+     * exponential backoff. Called the moment internet is verified so an offline
+     * shift's impressions land before anything else, without double-counting.
+     */
+    suspend fun flushAllWithBackoff() {
+        for (attempt in 0..FLUSH_BACKOFF_MS.size) {
+            flush()
+            if (pendingCount() == 0) return
+            if (attempt < FLUSH_BACKOFF_MS.size) {
+                delay(FLUSH_BACKOFF_MS[attempt])
+            }
         }
     }
 

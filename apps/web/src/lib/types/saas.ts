@@ -54,6 +54,12 @@ export interface StandeeDevice {
   ticker?: TickerSettings;
   last_seen_at?: string | null;
   last_heartbeat_at?: string | null;
+  /** v1.5.0 connectivity telemetry reported by the Android player. */
+  activated_at?: string | null;
+  wifi_connected?: boolean | null;
+  wifi_connected_at?: string | null;
+  has_internet?: boolean | null;
+  internet_verified_at?: string | null;
   app_version?: string;
   ip_address?: string;
   current_ad_title?: string;

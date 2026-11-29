@@ -233,7 +233,8 @@ class DeviceApiClient(
     }
 
     /**
-     * v1.3.3 Proof-of-Play ingestion. The server deduplicates by event_id, so
+     * Proof-of-Play ingestion. v1.5.0 posts the durable queue to the canonical
+     * /api/device/proof-of-play route; the server deduplicates by event_id, so
      * a retry after a timeout is safe and never double-counts an impression.
      */
     suspend fun sendImpressions(
@@ -246,7 +247,7 @@ class DeviceApiClient(
             val reqBody = json.encodeToString(ImpressionsBatchRequest(events))
                 .toRequestBody(jsonMediaType)
             val request = Request.Builder()
-                .url("${serverUrl.trimEnd('/')}/api/v1/player/impressions")
+                .url("${serverUrl.trimEnd('/')}/api/device/proof-of-play")
                 .header("Authorization", "Bearer $deviceSecret")
                 .header("X-Device-Id", deviceId)
                 .post(reqBody)

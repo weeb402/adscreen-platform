@@ -78,7 +78,14 @@ data class HeartbeatRequest(
     @SerialName("current_item") val currentItem: String? = null,
     @SerialName("storage_free_bytes") val storageFreeBytes: Long = 0L,
     @SerialName("playback_state") val playbackState: String = "idle",
-    @SerialName("hardware_info") val hardwareInfo: Map<String, String> = emptyMap()
+    @SerialName("hardware_info") val hardwareInfo: Map<String, String> = emptyMap(),
+    // v1.5.0 connectivity telemetry. Nullable so older servers ignore them.
+    @SerialName("activated_at") val activatedAt: String? = null,
+    @SerialName("wifi_connected") val wifiConnected: Boolean? = null,
+    @SerialName("wifi_connected_at") val wifiConnectedAt: String? = null,
+    @SerialName("has_internet") val hasInternet: Boolean? = null,
+    @SerialName("internet_verified_at") val internetVerifiedAt: String? = null,
+    @SerialName("event_type") val eventType: String = "heartbeat"
 )
 
 @Serializable

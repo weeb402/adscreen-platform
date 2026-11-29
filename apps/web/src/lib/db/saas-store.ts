@@ -303,14 +303,14 @@ export async function getAdminAllScreensList(): Promise<{
   let devicesResult = await admin
     .from("devices")
     .select(
-      "id, org_id, name, os, status, orientation, muted, is_muted, ticker_enabled, ticker_text, ticker_bg_color, ticker_text_color, ticker_speed, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at"
+      "id, org_id, name, os, status, orientation, muted, is_muted, ticker_enabled, ticker_text, ticker_bg_color, ticker_text_color, ticker_speed, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, activated_at, wifi_connected, wifi_connected_at, has_internet, internet_verified_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at"
     )
     .order("created_at", { ascending: false });
   if (devicesResult.error) {
     devicesResult = (await admin
       .from("devices")
       .select(
-        "id, org_id, name, os, status, orientation, is_muted, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at"
+        "id, org_id, name, os, status, orientation, is_muted, hardware_info, app_version, kiosk_active, kiosk_desired, paused, last_seen_at, last_heartbeat_at, activated_at, wifi_connected, wifi_connected_at, has_internet, internet_verified_at, current_item, snapshot_storage_path, snapshot_captured_at, created_at"
       )
       .order("created_at", { ascending: false })) as unknown as typeof devicesResult;
   }
@@ -360,6 +360,11 @@ export async function getAdminAllScreensList(): Promise<{
       ticker: tickerFromDeviceRow(d as Record<string, unknown>),
       last_seen_at: d.last_seen_at,
       last_heartbeat_at: d.last_heartbeat_at,
+      activated_at: d.activated_at,
+      wifi_connected: d.wifi_connected,
+      wifi_connected_at: d.wifi_connected_at,
+      has_internet: d.has_internet,
+      internet_verified_at: d.internet_verified_at,
       app_version: d.app_version || "1.0.0",
       ip_address: hw.ip as string | undefined,
       current_ad_title: currentAd,
@@ -507,6 +512,11 @@ export async function getClientPortalData({
         ticker: tickerFromDeviceRow(d as Record<string, unknown>),
         last_seen_at: d.last_seen_at,
         last_heartbeat_at: d.last_heartbeat_at,
+        activated_at: d.activated_at,
+        wifi_connected: d.wifi_connected,
+        wifi_connected_at: d.wifi_connected_at,
+        has_internet: d.has_internet,
+        internet_verified_at: d.internet_verified_at,
         app_version: d.app_version || "1.0.0",
         ip_address: hw.ip as string | undefined,
         current_ad_title: currentAd as string | undefined,

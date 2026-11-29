@@ -82,10 +82,38 @@ export function prependRelease(
 
 export const ANDROID_RELEASES: AndroidRelease[] = [
   defineRelease({
+    version: "1.5.0",
+    versionCode: 13,
+    releaseDate: "2026-11-29",
+    badge: "Latest • Recommended",
+    buildType: "Signed Release (R8 Hardened)",
+    bestFor:
+      "Unattended standees that must report exact activation, Wi-Fi and verified-internet timestamps and recover instantly when shop internet returns.",
+    highlights: [
+      "Records the first activation time at boot and app start, then the exact Wi-Fi connection and HTTPS-verified internet moments on every device.",
+      "Every network candidate must pass a real 5-second HTTPS probe to /api/health before it counts as online, so router-only or captive-portal Wi-Fi is never reported as internet.",
+      "On first verified internet the player sends an urgent heartbeat, drains the durable proof-of-play queue with backoff, and pulls a fresh manifest.",
+      "While Wi-Fi stays connected but the probe fails, a 30-second retry loop automatically detects ISP recovery without a manual reconnect.",
+      "/client and /admin now show Activated, Wi-Fi, and Internet labels with exact timestamps, and /api/device/proof-of-play provides a canonical ingestion path.",
+      "Built for Android 7.0+ (minSdk 24) and signed with the persistent production release key (b250d635…), so sideloaded upgrades keep their signature.",
+    ],
+    improvementsOverPrevious: [
+      "Turns Wi-Fi capabilities from a hopeful signal into a verified fact before any heartbeat, proof-of-play flush, or fresh sync is trusted.",
+      "Makes outages and recoveries auditable down to the second from both the device and the portal, instead of relying on last-seen heartbeats.",
+      "Flushes an offline shift's impressions as soon as the HTTPS probe succeeds, with retry backoff and server-side event_id deduplication.",
+    ],
+    sizeBytes: 3908442,
+    sha256: "fb1dd2fc9cd1b9b2a9d4835ec775b3a8df454fb6efb6a77ef74222f7aee4996e",
+    downloadAvailable: true,
+    filterTags: ["latest", "ota", "sync"],
+    installNote:
+      "Signed with the production release key (b250d635…) so Device Owner screens update silently in place. OTA updates and screen pinning remain paused for version testing.",
+  }),
+  defineRelease({
     version: "1.4.0-test",
     versionCode: 12,
     releaseDate: "2026-11-28",
-    badge: "Latest • Recommended",
+    badge: "Legacy",
     buildType: "Signed Release (R8 Hardened)",
     bestFor:
       "Multi-version QA teams validating the P0-hardened, unpinned player on current Android 7.0-16 hardware.",
