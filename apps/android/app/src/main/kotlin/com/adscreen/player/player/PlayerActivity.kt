@@ -30,11 +30,10 @@ import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,7 +43,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -118,7 +120,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
 
-private const val SYNC_DRIFT_TOLERANCE_MS = 400L
+private const val SYNC_DRIFT_TOLERANCE_MS = 1200L
 private const val FORCE_SYNC_DEBOUNCE_MS = 2_000L
 /** v1.3.4: while idle, bypass cached ETags every 10s until media is playable. */
 private const val IDLE_CONTENT_RETRY_MS = 10_000L
@@ -238,7 +240,12 @@ class PlayerActivity : ComponentActivity() {
     // Sync alignment state (v1.2.2)
     private var serverClockOffsetMs: Long = 0L
     private var syncGroupId: String? = null
+    /** Legacy epoch kept only for servers that predate sync_epoch_ms. */
     private var playlistStartedAtMs: Long = 0L
+    /** Canonical shared-loop epoch preferred by v1.6.0 servers. */
+    private var syncEpochMs: Long = 0L
+    private var lastAlignmentKey: String = ""
+    private var syncDriftJob: Job? = null
     private val currentItemStartOffsetMs = mutableStateOf(0L) // seek/slot offset for active item when aligned
 
     private data class AlignedPlayback(
@@ -250,6 +257,12 @@ class PlayerActivity : ComponentActivity() {
     // PIN modal
     private val showPinDialog = mutableStateOf(false)
     private val pinError = mutableStateOf<String?>(null)
+
+    // Hidden diagnostics: 5 taps or a 3-second press in the top-right corner.
+    private val diagnosticOverlayVisible = mutableStateOf(false)
+    private val diagnosticSnapshot = mutableStateOf("")
+    private val topRightTapTimes = mutableListOf<Long>()
+    private var diagnosticHideJob: Job? = null
 
     // OTA update dialog
     private val availableUpdate = mutableStateOf<AvailableUpdate?>(null)
@@ -495,9 +508,19 @@ class PlayerActivity : ComponentActivity() {
 
                             // Hidden admin exit gesture: 5 rapid taps in the top-left corner within 3 seconds
                             CornerTapTarget(Alignment.TopStart, enableExitGesture = true)
-                            CornerTapTarget(Alignment.TopEnd)
+                            CornerTapTarget(Alignment.TopEnd, enableDiagnosticGesture = true)
                             CornerTapTarget(Alignment.BottomStart)
                             CornerTapTarget(Alignment.BottomEnd)
+
+                            val diagnosticVisible by remember { diagnosticOverlayVisible }
+                            if (diagnosticVisible) {
+                                DiagnosticOverlay(
+                                    text = diagnosticSnapshot.value,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 12.dp)
+                                )
+                            }
 
                             // PIN Exit Dialog
                             val showDialog by remember { showPinDialog }
@@ -740,6 +763,8 @@ class PlayerActivity : ComponentActivity() {
         idleRetryJob = null
         heartbeatJob?.cancel()
         heartbeatJob = null
+        syncDriftJob?.cancel()
+        syncDriftJob = null
         silentRetryJob?.cancel()
         silentRetryJob = null
         downloadRetryJob?.cancel()
@@ -781,6 +806,7 @@ class PlayerActivity : ComponentActivity() {
         syncManifest()
         startIdleContentRetryLoop()
         startSilentReconnectLoop()
+        startSyncDriftWatchdog()
 
         // 3. Start background telemetry & heartbeat loop
         startHeartbeatLoop()
@@ -1364,6 +1390,8 @@ class PlayerActivity : ComponentActivity() {
             currentItemStartOffsetMs.value = 0L
             syncGroupId = null
             playlistStartedAtMs = 0L
+            syncEpochMs = 0L
+            lastAlignmentKey = ""
             isPausedState.value = true
             availableUpdate.value = null
             updateDownloading.value = false
@@ -1401,14 +1429,15 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun computeAlignedPlayback(items: List<ManifestItem>): AlignedPlayback? {
         if (items.isEmpty()) return null
-        if (syncGroupId == null || playlistStartedAtMs <= 0L) return null
+        val epoch = if (syncEpochMs > 0L) syncEpochMs else playlistStartedAtMs
+        if (syncGroupId == null || epoch <= 0L) return null
         if (!canSyncPlaylist(items)) return null
 
         val total = totalLoopMs(items)
         if (total <= 0L) return null
 
         val nowServerMs = SystemClock.elapsedRealtime() + serverClockOffsetMs
-        val elapsed = nowServerMs - playlistStartedAtMs
+        val elapsed = nowServerMs - epoch
         val positionInLoopMs = ((elapsed % total) + total) % total
 
         var cursor = 0L
@@ -1426,21 +1455,90 @@ class PlayerActivity : ComponentActivity() {
         return AlignedPlayback(0, 0L, positionInLoopMs)
     }
 
+    private fun alignmentKey(items: List<ManifestItem>): String =
+        items.joinToString("|") { "${it.id}:${it.durationMs}" }
+
+    /** Loop-aware distance between two timeline positions, never > total/2. */
+    private fun loopAwareDelta(first: Long, second: Long, total: Long): Long {
+        if (total <= 0L) return abs(first - second)
+        val raw = abs((first - second) % total)
+        return minOf(raw, total - raw)
+    }
+
+    /** Current playback position projected onto the shared loop timeline. */
+    private fun currentLoopPositionMs(items: List<ManifestItem>): Long {
+        if (items.isEmpty()) return 0L
+        val index = currentItemIndex.intValue.coerceIn(0, items.lastIndex)
+        val before = items.take(index).sumOf { max(1000L, it.durationMs.toLong()) }
+        val playerPos = if (::sharedExoPlayer.isInitialized) {
+            sharedExoPlayer.currentPosition.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        // Still images have no ExoPlayer clock; use the last seek offset so the
+        // watchdog can still detect a wrong slot without inventing progress.
+        val within =
+            if (items[index].type == "video" && playerPos > 0L) playerPos
+            else currentItemStartOffsetMs.value
+        return before + within
+    }
+
     private fun applySyncAlignment(manifest: ManifestResponse, playable: List<ManifestItem>) {
         val serverNow = manifest.serverNowMs
         if (serverNow != null && serverNow > 0L) {
+            // v1.6.0 contract: server wall clock mapped onto monotonic uptime.
             serverClockOffsetMs = serverNow - SystemClock.elapsedRealtime()
         }
         syncGroupId = manifest.syncGroupId
         playlistStartedAtMs = manifest.playlistStartedAtMs ?: 0L
+        syncEpochMs = manifest.syncEpochMs?.takeIf { it > 0L } ?: playlistStartedAtMs
+
+        val newKey = alignmentKey(playable)
+        val playlistChanged = newKey != lastAlignmentKey
+        lastAlignmentKey = newKey
 
         val aligned = computeAlignedPlayback(playable)
         if (aligned != null) {
-            currentItemIndex.intValue = aligned.index
-            currentItemStartOffsetMs.value = aligned.offsetWithinItemMs
+            val drift = loopAwareDelta(
+                aligned.positionInLoopMs,
+                currentLoopPositionMs(playable),
+                totalLoopMs(playable)
+            )
+            // A new playlist or a >1.2s disagreement with the server clock is a
+            // real drift; sub-second jitter is left alone to avoid visible seeks.
+            if (playlistChanged || drift > SYNC_DRIFT_TOLERANCE_MS) {
+                currentItemIndex.intValue = aligned.index
+                currentItemStartOffsetMs.value = aligned.offsetWithinItemMs
+            }
         } else {
             currentItemIndex.intValue = 0
             currentItemStartOffsetMs.value = 0L
+        }
+    }
+
+    /** Periodic guard for clocks that drift after the initial manifest fetch. */
+    private fun startSyncDriftWatchdog() {
+        if (syncDriftJob?.isActive == true) return
+        syncDriftJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(2_000L)
+                withContext(Dispatchers.Main) { correctSyncDriftIfNeeded() }
+            }
+        }
+    }
+
+    private fun correctSyncDriftIfNeeded() {
+        val items = activePlaylist
+        if (items.isEmpty() || syncEpochMs <= 0L) return
+        val aligned = computeAlignedPlayback(items) ?: return
+        val drift = loopAwareDelta(
+            aligned.positionInLoopMs,
+            currentLoopPositionMs(items),
+            totalLoopMs(items)
+        )
+        if (drift > SYNC_DRIFT_TOLERANCE_MS) {
+            currentItemIndex.intValue = aligned.index
+            currentItemStartOffsetMs.value = aligned.offsetWithinItemMs
         }
     }
 
@@ -1992,7 +2090,7 @@ class PlayerActivity : ComponentActivity() {
 
         // Synced groups re-derive their position from the shared server clock at
         // every transition. Correct only when the index moved or drift exceeds
-        // 400ms so small timing jitter does not cause visible re-seeks.
+        // 1.2s so small timing jitter does not cause visible re-seeks.
         val aligned = computeAlignedPlayback(activePlaylist)
         if (aligned != null) {
             val indexChanged = aligned.index != currentItemIndex.intValue
@@ -2017,6 +2115,41 @@ class PlayerActivity : ComponentActivity() {
             topLeftTapTimes.clear()
             showPinDialog.value = true
             pinError.value = null
+        }
+    }
+
+    private fun onDiagnosticCornerTapped() {
+        val now = System.currentTimeMillis()
+        topRightTapTimes.add(now)
+        topRightTapTimes.removeAll { now - it > 3000 }
+        if (topRightTapTimes.size >= 5) {
+            topRightTapTimes.clear()
+            showDiagnosticOverlay()
+        }
+    }
+
+    /** Snapshot at reveal time; HTTP codes come from the shared API client. */
+    private fun showDiagnosticOverlay() {
+        val deviceId = keyStoreManager.getDeviceId().orEmpty()
+        val code = if (deviceId.isBlank()) {
+            "UNPAIRED"
+        } else {
+            deviceId.replace("-", "").take(8).uppercase(Locale.US)
+        }
+        diagnosticSnapshot.value = listOf(
+            "App: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+            "Device ID: ${deviceId.ifBlank { "UNPAIRED" }}",
+            "Device code: $code",
+            "Heartbeat HTTP: ${apiClient.heartbeatHttpCode}",
+            "Play-log HTTP: ${apiClient.impressionsHttpCode}",
+            "Muted: ${remoteMutedState.value}",
+            "Sync offset: ${serverClockOffsetMs} ms"
+        ).joinToString("\n")
+        diagnosticOverlayVisible.value = true
+        diagnosticHideJob?.cancel()
+        diagnosticHideJob = lifecycleScope.launch {
+            delay(10_000L)
+            diagnosticOverlayVisible.value = false
         }
     }
 
@@ -2096,19 +2229,28 @@ class PlayerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun BoxScope.CornerTapTarget(alignment: Alignment, enableExitGesture: Boolean = false) {
+    private fun BoxScope.CornerTapTarget(
+        alignment: Alignment,
+        enableExitGesture: Boolean = false,
+        enableDiagnosticGesture: Boolean = false
+    ) {
         Box(
             modifier = Modifier
                 .align(alignment)
                 .size(72.dp)
                 .background(Color.Transparent)
-        ) {
-            Button(
-                onClick = { if (enableExitGesture) onAdminCornerTapped() },
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                modifier = Modifier.fillMaxSize()
-            ) {}
-        }
+                .pointerInput(enableExitGesture, enableDiagnosticGesture) {
+                    detectTapGestures(
+                        onTap = {
+                            if (enableExitGesture) onAdminCornerTapped()
+                            if (enableDiagnosticGesture) onDiagnosticCornerTapped()
+                        },
+                        onLongPress = {
+                            if (enableDiagnosticGesture) showDiagnosticOverlay()
+                        }
+                    )
+                }
+        )
     }
 
     override fun onDestroy() {
@@ -2124,6 +2266,8 @@ class PlayerActivity : ComponentActivity() {
             heartbeatJob?.cancel()
             silentRetryJob?.cancel()
             snapshotJob?.cancel()
+            syncDriftJob?.cancel()
+            diagnosticHideJob?.cancel()
             wifiLock?.let { lock ->
                 if (lock.isHeld) lock.release()
             }
@@ -2226,8 +2370,22 @@ fun PlayerItemView(
                     }
                 }
 
-                DisposableEffect(exoPlayer, item.id) {
+                DisposableEffect(exoPlayer, item.id, muted) {
                     val listener = object : Player.Listener {
+                        // A remote mute toggle must win even if another component
+                        // changes the audio stream between policy refreshes.
+                        private fun enforceMute() {
+                            exoPlayer.volume = if (muted) 0f else 1f
+                        }
+
+                        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                            enforceMute()
+                        }
+
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            enforceMute()
+                        }
+
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                             Log.w(TAG, "ExoPlayer error for ${item.mediaId}, skipping: ${error.errorCodeName}", error)
                             try {
@@ -3027,26 +3185,53 @@ private fun TechnicianActionButton(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TickerBar(config: TickerConfig, modifier: Modifier = Modifier) {
     val bg = remember(config.bgColor) { parseHexColorSafe(config.bgColor, Color(0xFF0F172A)) }
     val fg = remember(config.textColor) { parseHexColorSafe(config.textColor, Color.White) }
     // Dp/second values tuned for legibility on showroom displays.
-    val velocity = when (config.speed) {
+    val velocityDp = when (config.speed) {
         "slow" -> 45.dp
         "fast" -> 140.dp
         else -> 85.dp
+    }
+    val velocityPxPerSecond = with(LocalDensity.current) { velocityDp.toPx() }
+    val text = config.text.trim()
+
+    val scrollPx = remember { mutableFloatStateOf(0f) }
+    val textWidthPx = remember { mutableIntStateOf(0) }
+    val viewportWidthPx = remember { mutableIntStateOf(0) }
+
+    // basicMarquee() is driven by the global animator duration scale. Some
+    // signage ROMs ship with that scale locked at 0, which freezes the ticker
+    // forever. withFrameNanos uses real frame time and cannot be throttled by
+    // "animation off" developer options.
+    LaunchedEffect(text, textWidthPx.intValue, viewportWidthPx.intValue, velocityPxPerSecond) {
+        val textWidth = textWidthPx.intValue.toFloat()
+        val viewportWidth = viewportWidthPx.intValue.toFloat()
+        if (textWidth <= 0f || viewportWidth <= 0f) return@LaunchedEffect
+        val cycle = textWidth + viewportWidth
+        var previousFrameNanos = 0L
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (previousFrameNanos > 0L) {
+                    val elapsedMs = (frameNanos - previousFrameNanos) / 1_000_000f
+                    scrollPx.value = (scrollPx.value + velocityPxPerSecond * elapsedMs / 1000f) % cycle
+                }
+                previousFrameNanos = frameNanos
+            }
+        }
     }
 
     Box(
         modifier = modifier
             .background(bg)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp)
+            .onSizeChanged { viewportWidthPx.intValue = it.width },
         contentAlignment = Alignment.CenterStart
     ) {
         Text(
-            text = config.text.trim(),
+            text = text,
             color = fg,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
@@ -3054,13 +3239,29 @@ fun TickerBar(config: TickerConfig, modifier: Modifier = Modifier) {
             softWrap = false,
             overflow = TextOverflow.Visible,
             modifier = Modifier
-                .fillMaxWidth()
-                .basicMarquee(
-                    iterations = Int.MAX_VALUE,
-                    repeatDelayMillis = 0,
-                    initialDelayMillis = 0,
-                    velocity = velocity
-                )
+                .onSizeChanged { textWidthPx.intValue = it.width }
+                .graphicsLayer {
+                    translationX = viewportWidthPx.intValue.toFloat() - scrollPx.value
+                }
+        )
+    }
+}
+
+@Composable
+fun DiagnosticOverlay(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xE6000000),
+        contentColor = Color.White,
+        shadowElevation = 8.dp
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            fontWeight = FontWeight.Medium
         )
     }
 }

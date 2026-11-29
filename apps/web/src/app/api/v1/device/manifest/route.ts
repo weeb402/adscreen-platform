@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyDeviceToken, deviceAuthErrorPayload } from "@/lib/device/auth";
+import { isEnrolledDeviceStatus } from "@/lib/device/status";
 import {
   buildManifestEtag,
   normalizeOrientation,
@@ -118,6 +119,96 @@ async function buildDownloadUrl(input: {
   }
 }
 
+/** Missing-column errors from environments that have not applied the v1.5.0 DDL. */
+function isMissingColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    (error.message || "").toLowerCase().includes("does not exist")
+  );
+}
+
+/**
+ * A successful manifest poll is itself proof that the screen is paired and can
+ * reach the backend. Keep the device row present (and truthfully connected) so
+ * a screen that is actively downloading or polling ads can never show OFFLINE
+ * with empty connectivity telemetry in /client or /admin.
+ *
+ * Every update stays tenant-scoped and never overrides a revoked/pending
+ * enrollment: callers only reach this helper after device auth succeeded.
+ */
+async function markDevicePresent(
+  supabase: ReturnType<typeof createAdminClient>,
+  deviceId: string,
+  orgId: string
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const base = {
+    last_seen_at: nowIso,
+    last_heartbeat_at: nowIso,
+    offline_alert_sent_at: null,
+    status: "online",
+    has_internet: true,
+    internet_verified_at: nowIso,
+  };
+
+  try {
+    const { data: current, error: readError } = await supabase
+      .from("devices")
+      .select("activated_at")
+      .eq("id", deviceId)
+      .eq("org_id", orgId)
+      .maybeSingle();
+
+    const fullPayload = {
+      ...base,
+      ...(readError || current?.activated_at ? {} : { activated_at: nowIso }),
+    };
+    const full = await supabase
+      .from("devices")
+      .update(fullPayload)
+      .eq("id", deviceId)
+      .eq("org_id", orgId);
+    if (!full.error) return;
+
+    // The enum migration may not have reached this environment yet. Keep the
+    // connectivity truth separate from the status write so a screen polling
+    // ads never appears OFFLINE with blank telemetry in the portal.
+    const withoutStatus = await supabase
+      .from("devices")
+      .update({
+        last_seen_at: nowIso,
+        last_heartbeat_at: nowIso,
+        offline_alert_sent_at: null,
+        has_internet: true,
+        internet_verified_at: nowIso,
+        ...(readError || current?.activated_at ? {} : { activated_at: nowIso }),
+      })
+      .eq("id", deviceId)
+      .eq("org_id", orgId);
+    if (!withoutStatus.error) return;
+
+    // Older deployments may lack the connectivity columns entirely. Preserve
+    // the presence signal using only the columns that always exist.
+    const minimal = await supabase
+      .from("devices")
+      .update({
+        last_seen_at: nowIso,
+        last_heartbeat_at: nowIso,
+        offline_alert_sent_at: null,
+      })
+      .eq("id", deviceId)
+      .eq("org_id", orgId);
+    if (minimal.error) {
+      console.warn("Manifest presence update failed:", minimal.error.message);
+    }
+  } catch (err) {
+    // Presence is an architectural safety net, never a reason to fail a poll.
+    console.warn("Manifest presence update unavailable:", err);
+  }
+}
+
 export async function GET(request: NextRequest) {
   const auth = await verifyDeviceToken(request);
   if ("error" in auth) {
@@ -187,7 +278,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  if (deviceRow.status && deviceRow.status !== "active") {
+  if (deviceRow.status && !isEnrolledDeviceStatus(deviceRow.status)) {
     return NextResponse.json(
       { error: { code: "DEVICE_INACTIVE", message: "Device is not active" } },
       { status: 403 }
@@ -393,6 +484,8 @@ export async function GET(request: NextRequest) {
   const etag = buildManifestEtag(manifest, syncMeta, ticker);
   const clientEtag = request.headers.get("if-none-match");
   if (clientEtag && clientEtag === etag) {
+    // A 304 still means a paired screen successfully polled the backend.
+    await markDevicePresent(supabase, device.id, device.org_id);
     return new NextResponse(null, {
       status: 304,
       headers: {
@@ -402,13 +495,16 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  const syncEpochMs = toEpochMs(syncMeta.playlistStartedAt);
   const responseManifest = {
     ...manifest,
     items: manifest.items ?? [],
     state: manifest.paused ? "paused" : "playing",
     server_now_ms: Date.now(),
     sync_group_id: syncMeta.syncGroupId,
-    playlist_started_at_ms: toEpochMs(syncMeta.playlistStartedAt),
+    playlist_started_at_ms: syncEpochMs,
+    // Explicit epoch used by every player to derive the exact loop position.
+    sync_epoch_ms: syncEpochMs,
     muted,
     is_muted: muted,
     ticker,
@@ -419,14 +515,20 @@ export async function GET(request: NextRequest) {
     ticker_speed: ticker.speed,
   };
 
-  await supabase
-    .from("devices")
-    .update({
-      last_sync_at: new Date().toISOString(),
-      last_manifest_etag: etag,
-    })
-    .eq("id", device.id)
-    .eq("org_id", device.org_id);
+  const [{ error: syncUpdateError }] = await Promise.all([
+    supabase
+      .from("devices")
+      .update({
+        last_sync_at: new Date().toISOString(),
+        last_manifest_etag: etag,
+      })
+      .eq("id", device.id)
+      .eq("org_id", device.org_id),
+    markDevicePresent(supabase, device.id, device.org_id),
+  ]);
+  if (syncUpdateError && !isMissingColumnError(syncUpdateError)) {
+    console.warn("Manifest sync timestamp update failed:", syncUpdateError.message);
+  }
 
   return NextResponse.json(responseManifest, {
     status: 200,

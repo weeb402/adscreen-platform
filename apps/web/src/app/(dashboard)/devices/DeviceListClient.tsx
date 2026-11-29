@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   AlertTriangle,
 } from "lucide-react";
+import { isEnrolledDeviceStatus } from "@/lib/device/status";
 
 interface DeviceItem {
   id: string;
@@ -49,7 +50,7 @@ export default function DeviceListClient({ initialDevices }: { initialDevices: D
     return matchesSearch && matchesStatus;
   });
 
-  const activeCount = devices.filter((d) => d.status === "active").length;
+  const activeCount = devices.filter((d) => isEnrolledDeviceStatus(d.status)).length;
   const pendingCount = devices.filter((d) => d.status === "pending").length;
   const kioskedCount = devices.filter((d) => d.kiosk_active).length;
 
@@ -234,7 +235,7 @@ export default function DeviceListClient({ initialDevices }: { initialDevices: D
                   </td>
 
                   <td className="px-6 py-4">
-                    {dev.status === "active" && (
+                    {isEnrolledDeviceStatus(dev.status) && (
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 border border-emerald-200">
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                         Active

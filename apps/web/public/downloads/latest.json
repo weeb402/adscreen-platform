@@ -14,10 +14,43 @@
     "release": null,
     "releases": [
         {
+            "version": "1.6.0",
+            "versionCode": 14,
+            "releaseDate": "2026-11-29",
+            "badge": "Latest • Recommended",
+            "buildType": "Signed Release (R8 Hardened)",
+            "bestFor": "Paired standees that must stay truthfully online, enforce remote mute instantly, keep synced ads on the same frame, and count every verified play.",
+            "highlights": [
+                "Every successful paired-device manifest poll — including HTTP 304 — now backfills activation, last-seen, online status, Wi-Fi and verified-internet telemetry instead of leaving screens stuck OFFLINE.",
+                "Heartbeat and proof-of-play writes survive deployment-order schema differences; verified plays land in playback_logs with either unique-index conflict target instead of an invisible buffer.",
+                "Remote mute is applied immediately on manifest/urgent sync and re-applied by ExoPlayer on initialization, prepare, media-item transitions and playback-state changes.",
+                "The ticker is now driven by real frame time, so Android animator duration scale 0 can no longer freeze scrolling text.",
+                "Manifest and item responses carry server_now_ms, sync_epoch_ms and exact ordered items; clocks derive a monotonic offset and re-seek only when drift exceeds 1.2 seconds.",
+                "A hidden top-right 5-tap or 3-second press reveals a 10-second diagnostic overlay with app version, device ID/code, heartbeat and play-log HTTP statuses, muted state and sync offset.",
+                "Built for Android 7.0+ (minSdk 24) and signed with the persistent production release key (b250d635…), so sideloaded upgrades keep their signature."
+            ],
+            "improvementsOverPrevious": [
+                "Fixes screens polling ads successfully while /client and /admin still showed OFFLINE with empty connectivity telemetry.",
+                "Fixes zero VERIFIED PLAYS caused by an upsert conflict-target mismatch that routed impressions into the fallback buffer.",
+                "Fixes remote mute arriving late and synced groups drifting by hundreds of milliseconds after clock skew.",
+                "Replaces animator-based marquee with a frame-driven ticker that works on locked-down signage ROMs."
+            ],
+            "downloadUrl": "https://adscreen-web.vercel.app/downloads/releases/adscreen-player-v1.6.0.apk",
+            "sizeBytes": 3908442,
+            "sha256": "584e45de7a254c6d1f1ba8f7d51f95b581f16efce12b198684906318ac62c835",
+            "downloadAvailable": true,
+            "filterTags": [
+                "latest",
+                "ota",
+                "sync"
+            ],
+            "installNote": "Signed with the production release key (b250d635…) so Device Owner screens update silently in place. OTA updates and screen pinning remain paused for version testing."
+        },
+        {
             "version": "1.5.0",
             "versionCode": 13,
             "releaseDate": "2026-11-29",
-            "badge": "Latest • Recommended",
+            "badge": "Stable",
             "buildType": "Signed Release (R8 Hardened)",
             "bestFor": "Unattended standees that must report exact activation, Wi-Fi and verified-internet timestamps and recover instantly when shop internet returns.",
             "highlights": [

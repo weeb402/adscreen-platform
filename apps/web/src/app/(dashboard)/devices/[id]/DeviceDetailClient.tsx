@@ -35,6 +35,7 @@ import {
   getEmergencyRecoveryCode,
   generateNewPairingCode,
 } from "@/app/devices/actions";
+import { isEnrolledDeviceStatus } from "@/lib/device/status";
 
 interface DeviceDetailProps {
   device: any;
@@ -147,7 +148,7 @@ export default function DeviceDetailClient({
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-2xl font-bold text-slate-900">{device.name}</h1>
-                {device.status === "active" && (
+                {isEnrolledDeviceStatus(device.status) && (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 border border-emerald-200">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                     Active
@@ -174,7 +175,7 @@ export default function DeviceDetailClient({
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => handleSendCommand("sync_now")}
-              disabled={isSendingCommand || device.status !== "active"}
+              disabled={isSendingCommand || !isEnrolledDeviceStatus(device.status)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -343,7 +344,7 @@ export default function DeviceDetailClient({
             <div className="grid grid-cols-2 gap-2 text-xs">
               <button
                 onClick={() => handleSendCommand("pause")}
-                disabled={isSendingCommand || device.status !== "active"}
+                disabled={isSendingCommand || !isEnrolledDeviceStatus(device.status)}
                 className="p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center gap-1.5 font-medium text-slate-700 disabled:opacity-40"
               >
                 <Pause className="h-3.5 w-3.5" />
@@ -352,7 +353,7 @@ export default function DeviceDetailClient({
 
               <button
                 onClick={() => handleSendCommand("resume")}
-                disabled={isSendingCommand || device.status !== "active"}
+                disabled={isSendingCommand || !isEnrolledDeviceStatus(device.status)}
                 className="p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center gap-1.5 font-medium text-slate-700 disabled:opacity-40"
               >
                 <Play className="h-3.5 w-3.5" />
@@ -361,7 +362,7 @@ export default function DeviceDetailClient({
 
               <button
                 onClick={() => handleSendCommand("enter_kiosk")}
-                disabled={isSendingCommand || device.status !== "active"}
+                disabled={isSendingCommand || !isEnrolledDeviceStatus(device.status)}
                 className="p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center gap-1.5 font-medium text-slate-700 disabled:opacity-40"
               >
                 <Lock className="h-3.5 w-3.5 text-emerald-600" />
@@ -370,7 +371,7 @@ export default function DeviceDetailClient({
 
               <button
                 onClick={() => handleSendCommand("exit_kiosk")}
-                disabled={isSendingCommand || device.status !== "active"}
+                disabled={isSendingCommand || !isEnrolledDeviceStatus(device.status)}
                 className="p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center gap-1.5 font-medium text-slate-700 disabled:opacity-40"
               >
                 <Unlock className="h-3.5 w-3.5 text-amber-600" />
@@ -379,7 +380,7 @@ export default function DeviceDetailClient({
 
               <button
                 onClick={() => handleSendCommand("clear_cache")}
-                disabled={isSendingCommand || device.status !== "active"}
+                disabled={isSendingCommand || !isEnrolledDeviceStatus(device.status)}
                 className="p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center gap-1.5 font-medium text-slate-700 disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5 text-slate-500" />
@@ -388,7 +389,7 @@ export default function DeviceDetailClient({
 
               <button
                 onClick={() => handleSendCommand("reboot")}
-                disabled={isSendingCommand || device.status !== "active"}
+                disabled={isSendingCommand || !isEnrolledDeviceStatus(device.status)}
                 className="p-2.5 rounded-lg border border-rose-200 hover:bg-rose-50 flex items-center justify-center gap-1.5 font-medium text-rose-700 disabled:opacity-40"
               >
                 <Power className="h-3.5 w-3.5 text-rose-600" />

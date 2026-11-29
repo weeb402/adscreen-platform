@@ -34,12 +34,37 @@ function normalizedEventType(value: unknown): string {
 }
 
 /** Connectivity columns are optional until the v1.5.0 migration is applied. */
-function isMissingColumnError(error: { code?: string; message?: string }): boolean {
+function isMissingColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
   return (
     error.code === "42703" ||
     error.code === "PGRST204" ||
     (error.message || "").toLowerCase().includes("does not exist")
   );
+}
+
+function isUnknownEnumValueError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (
+    error.code === "22P02" ||
+    (error.message || "").toLowerCase().includes("invalid input value for enum")
+  );
+}
+
+function applyHeartbeatUpdate(
+  supabase: SupabaseAdmin,
+  deviceId: string,
+  orgId: string,
+  payload: Record<string, unknown>,
+  select: string
+) {
+  return supabase
+    .from("devices")
+    .update(payload)
+    .eq("id", deviceId)
+    .eq("org_id", orgId)
+    .select(select)
+    .maybeSingle();
 }
 
 /**
@@ -159,78 +184,100 @@ export async function POST(request: NextRequest) {
   const supabase = createAdminClient();
 
   try {
-    const body = await request.json();
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    // Accept both the canonical snake_case payload and camelCase variants used
+    // by older/AWK field naming so a field rename can never blank telemetry.
+    const field = (snake: string, camel: string) => body[snake] ?? body[camel];
 
-    // Truthful reporting: record what the device actually reports. Setting the
-    // alert marker to null re-arms offline alerting for the next outage.
+    // A heartbeat that reaches this route is proof of a live HTTPS path, so the
+    // screen is present and internet-verified even if an older APK omits the
+    // detailed connectivity keys. The alert marker is reset for the next outage.
     const nowIso = new Date().toISOString();
     const baseUpdate: Record<string, unknown> = {
       last_seen_at: nowIso,
       last_heartbeat_at: nowIso,
       offline_alert_sent_at: null,
+      status: "online",
     };
-    // Older APKs send none of these keys, so their heartbeats stay unchanged.
-    const connectivityUpdate: Record<string, unknown> = {};
-    const eventType = normalizedEventType(body.event_type);
+    const connectivityUpdate: Record<string, unknown> = {
+      activated_at: normalizedTimestamp(field("activated_at", "activatedAt")) ?? nowIso,
+      wifi_connected: true,
+      wifi_connected_at:
+        normalizedTimestamp(field("wifi_connected_at", "wifiConnectedAt")) ?? nowIso,
+      has_internet: true,
+      internet_verified_at:
+        normalizedTimestamp(field("internet_verified_at", "internetVerifiedAt")) ?? nowIso,
+    };
+    const eventType = normalizedEventType(field("event_type", "eventType"));
 
-    const activatedAt = normalizedTimestamp(body.activated_at);
-    if (activatedAt) connectivityUpdate.activated_at = activatedAt;
-    if (typeof body.wifi_connected === "boolean") {
-      connectivityUpdate.wifi_connected = body.wifi_connected;
-    }
-    const wifiConnectedAt = normalizedTimestamp(body.wifi_connected_at);
-    if (wifiConnectedAt) connectivityUpdate.wifi_connected_at = wifiConnectedAt;
-    if (typeof body.has_internet === "boolean") {
-      connectivityUpdate.has_internet = body.has_internet;
-    }
-    const internetVerifiedAt = normalizedTimestamp(body.internet_verified_at);
-    if (internetVerifiedAt) connectivityUpdate.internet_verified_at = internetVerifiedAt;
+    const appVersion = field("app_version", "appVersion");
+    const kioskCapability = field("kiosk_capability", "kioskCapability");
+    const kioskActive = field("kiosk_active", "kioskActive");
+    const currentItem = field("current_item", "currentItem");
+    const storageFreeBytes = field("storage_free_bytes", "storageFreeBytes");
+    const hardwareInfo = field("hardware_info", "hardwareInfo");
+    const playbackState = field("playback_state", "playbackState");
 
-    if (body.app_version) baseUpdate.app_version = String(body.app_version);
-    if (body.kiosk_capability) baseUpdate.kiosk_capability = String(body.kiosk_capability);
-    if (typeof body.kiosk_active === "boolean") baseUpdate.kiosk_active = body.kiosk_active;
-    if (body.current_item) baseUpdate.current_item = body.current_item;
-    if (typeof body.storage_free_bytes === "number") {
-      baseUpdate.storage_free_bytes = body.storage_free_bytes;
+    if (appVersion !== undefined && appVersion !== null) baseUpdate.app_version = String(appVersion);
+    if (kioskCapability !== undefined && kioskCapability !== null) {
+      baseUpdate.kiosk_capability = String(kioskCapability);
     }
-    if (body.hardware_info) baseUpdate.hardware_info = body.hardware_info;
-    if (typeof body.playback_state === "string") {
+    if (typeof kioskActive === "boolean") baseUpdate.kiosk_active = kioskActive;
+    if (currentItem) baseUpdate.current_item = currentItem;
+    if (typeof storageFreeBytes === "number") baseUpdate.storage_free_bytes = storageFreeBytes;
+    if (hardwareInfo) baseUpdate.hardware_info = hardwareInfo;
+    if (typeof playbackState === "string") {
       const allowed = new Set(["idle", "syncing", "playing", "error"]);
-      const playbackState = body.playback_state.trim().toLowerCase();
-      if (allowed.has(playbackState)) {
-        baseUpdate.playback_state = playbackState;
+      const normalized = playbackState.trim().toLowerCase();
+      if (allowed.has(normalized)) baseUpdate.playback_state = normalized;
+    }
+
+    // Deployment-order resilient writes: keep the heartbeat (and its telemetry)
+    // even when the connectivity/mute/enum migrations have not landed yet.
+    const stableUpdate: Record<string, unknown> = { ...baseUpdate };
+    delete stableUpdate.status;
+    const fullPayload = { ...baseUpdate, ...connectivityUpdate };
+    const attempts: Array<{ payload: Record<string, unknown>; select: string }> = [
+      { payload: fullPayload, select: "kiosk_desired, paused, muted, is_muted" },
+      { payload: fullPayload, select: "kiosk_desired, paused" },
+      { payload: { ...stableUpdate, ...connectivityUpdate }, select: "kiosk_desired, paused" },
+      { payload: stableUpdate, select: "kiosk_desired, paused" },
+    ];
+
+    let updateResult: Awaited<ReturnType<typeof applyHeartbeatUpdate>> | null = null;
+    for (const attempt of attempts) {
+      const result = await applyHeartbeatUpdate(
+        supabase,
+        device.id,
+        device.org_id,
+        attempt.payload,
+        attempt.select
+      );
+      if (!result.error) {
+        updateResult = result;
+        break;
+      }
+      const recoverable =
+        isMissingColumnError(result.error) || isUnknownEnumValueError(result.error);
+      if (!recoverable) {
+        return NextResponse.json(
+          { error: { code: "DB_ERROR", message: result.error.message } },
+          { status: 500 }
+        );
       }
     }
-
-    // Return the persisted kiosk_desired value so the client never receives
-    // `undefined` (which previously caused accidental kiosk exits).
-    const applyUpdate = (payload: Record<string, unknown>) =>
-      supabase
-        .from("devices")
-        .update(payload)
-        .eq("id", device.id)
-        .eq("org_id", device.org_id)
-        .select("kiosk_desired, paused, muted, is_muted")
-        .maybeSingle();
-
-    let updateResult = await applyUpdate({ ...baseUpdate, ...connectivityUpdate });
-    if (
-      Object.keys(connectivityUpdate).length > 0 &&
-      updateResult.error &&
-      isMissingColumnError(updateResult.error)
-    ) {
-      // Deployment ordering: accept the heartbeat even if the migration has
-      // not reached this environment yet.
-      updateResult = await applyUpdate(baseUpdate);
-    }
-
-    const { data: updated, error: updateError } = updateResult;
-    if (updateError) {
+    if (!updateResult) {
       return NextResponse.json(
-        { error: { code: "DB_ERROR", message: updateError.message } },
+        { error: { code: "DB_ERROR", message: "Device update could not be applied" } },
         { status: 500 }
       );
     }
+    const updated = (updateResult.data ?? null) as {
+      kiosk_desired?: boolean | null;
+      paused?: boolean | null;
+      muted?: boolean | null;
+      is_muted?: boolean | null;
+    } | null;
 
     await recordHeartbeatSession(supabase, device.id, device.org_id, nowIso, eventType);
 
@@ -242,9 +289,25 @@ export async function POST(request: NextRequest) {
       .eq("status", "pending")
       .gt("expires_at", new Date().toISOString());
 
+    let mutedRow: { muted?: boolean | null; is_muted?: boolean | null } | null =
+      updated as unknown as typeof mutedRow;
+    if (
+      typeof mutedRow?.muted !== "boolean" &&
+      typeof mutedRow?.is_muted !== "boolean"
+    ) {
+      const settings = await supabase
+        .from("devices")
+        .select("muted, is_muted")
+        .eq("id", device.id)
+        .eq("org_id", device.org_id)
+        .maybeSingle();
+      if (!settings.error) {
+        mutedRow = settings.data as typeof mutedRow;
+      }
+    }
     const muted = resolveDeviceMuted({
-      muted: typeof updated?.muted === "boolean" ? updated.muted : null,
-      is_muted: typeof updated?.is_muted === "boolean" ? updated.is_muted : null,
+      muted: typeof mutedRow?.muted === "boolean" ? mutedRow.muted : null,
+      is_muted: typeof mutedRow?.is_muted === "boolean" ? mutedRow.is_muted : null,
     });
 
     return NextResponse.json({

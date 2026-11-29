@@ -106,6 +106,98 @@ function dedupeById(records: ImpressionRecord[]): ImpressionRecord[] {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** PostgREST error raised when an upsert conflict target has no unique index. */
+function isConflictTargetError(error: {
+  code?: string;
+  message?: string;
+} | null): boolean {
+  if (!error) return false;
+  const message = (error.message || "").toLowerCase();
+  return (
+    error.code === "42P10" ||
+    message.includes("no unique constraint") ||
+    message.includes("no unique or exclusion constraint") ||
+    message.includes("conflict target")
+  );
+}
+
+/**
+ * Writes verified impressions into `playback_logs` — the table the analytics
+ * dashboard reads — using whichever dedupe constraint exists in this
+ * environment. Earlier deployments created a unique (device_id, event_id)
+ * index, later ones a (device_id, idempotency_key) constraint. Trying both
+ * prevents the historic "200 OK but zero VERIFIED PLAYS" fallback trap.
+ */
+async function persistPlaybackLogs(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  deviceId: string,
+  records: ImpressionRecord[]
+): Promise<{
+  acceptedIds: string[];
+  duplicateIds: string[];
+  storage: "playback_logs";
+  error?: { message: string };
+}> {
+  const ids = records.map((record) => record.event_id);
+  const conflictTargets = ["device_id,idempotency_key", "device_id,event_id"];
+
+  for (const onConflict of conflictTargets) {
+    const { data, error } = await supabase
+      .from("playback_logs")
+      .upsert(records, { onConflict, ignoreDuplicates: true })
+      .select("event_id");
+    if (!error) {
+      const inserted = new Set(
+        (data || []).map((row: { event_id?: string }) => row.event_id).filter(Boolean)
+      );
+      // With ignoreDuplicates, PostgREST returns no rows when every record was
+      // already present. Those are successful duplicate acknowledgements, not
+      // rejected plays.
+      const acceptedIds = ids.filter((id) => inserted.has(id));
+      const duplicateIds = ids.filter((id) => !inserted.has(id));
+      return {
+        acceptedIds,
+        duplicateIds,
+        storage: "playback_logs",
+      };
+    }
+    if (!isConflictTargetError(error)) {
+      return { acceptedIds: [], duplicateIds: [], storage: "playback_logs", error };
+    }
+  }
+
+  // Last resort when neither constraint is present: explicit dedupe + insert.
+  const keys = records.map((record) => record.idempotency_key);
+  const { data: existing, error: lookupError } = await supabase
+    .from("playback_logs")
+    .select("idempotency_key")
+    .eq("device_id", deviceId)
+    .in("idempotency_key", keys);
+  if (lookupError) {
+    return { acceptedIds: [], duplicateIds: [], storage: "playback_logs", error: lookupError };
+  }
+  const knownKeys = new Set(
+    (existing || []).map((row: { idempotency_key?: string }) => row.idempotency_key)
+  );
+  const freshRecords = records.filter((record) => !knownKeys.has(record.idempotency_key));
+  const duplicateIds = records
+    .filter((record) => knownKeys.has(record.idempotency_key))
+    .map((record) => record.event_id);
+  if (freshRecords.length === 0) {
+    return { acceptedIds: [], duplicateIds, storage: "playback_logs" };
+  }
+  const { error: insertError } = await supabase.from("playback_logs").insert(freshRecords);
+  if (insertError) {
+    return { acceptedIds: [], duplicateIds: [], storage: "playback_logs", error: insertError };
+  }
+  return {
+    acceptedIds: freshRecords.map((record) => record.event_id),
+    duplicateIds,
+    storage: "playback_logs",
+  };
+}
+
 /**
  * If the DDL migration has not been applied on an environment, keep the proof
  * of play by writing into a JSONB buffer on the device, then hardware_info,
@@ -281,40 +373,38 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const { data, error } = await supabase
-      .from("playback_logs")
-      .upsert(allowedRecords, {
-        onConflict: "device_id,idempotency_key",
-        ignoreDuplicates: true,
-      })
-      .select("event_id");
+    const persisted = await persistPlaybackLogs(supabase, device.id, allowedRecords);
 
-    if (error) {
-      const storage = await persistFallback(supabase, device.id, allowedRecords);
-      return NextResponse.json({
-        accepted_event_ids: allowedRecords.map((record) => record.event_id),
-        duplicate_event_ids: [],
-        rejected_event_ids: rejectedEventIds,
-        received: allowedRecords.length,
-        storage,
-      });
+    if (persisted.error) {
+      // A schema mismatch should never silently turn verified plays into a
+      // buffer row the analytics dashboard cannot see. Preserve the proof of
+      // play in the fallback stream, but report the ingestion failure so the
+      // device keeps retrying until the primary table accepts it.
+      console.error("playback_logs persistence failed:", persisted.error);
+      try {
+        const storage = await persistFallback(supabase, device.id, allowedRecords);
+        console.warn(`Impressions temporarily buffered in ${storage}`);
+      } catch (fallbackError) {
+        console.error("Impression fallback persistence failed:", fallbackError);
+      }
+      return NextResponse.json(
+        {
+          error: {
+            code: "PLAYBACK_LOG_WRITE_FAILED",
+            message:
+              persisted.error.message || "Could not persist impressions to playback_logs",
+          },
+        },
+        { status: 500 }
+      );
     }
 
-    const inserted = new Set(
-      (data || []).map((row: { event_id?: string }) => row.event_id).filter(Boolean)
-    );
-    const acceptedEventIds = allowedRecords
-      .map((record) => record.event_id)
-      .filter((id) => inserted.size === 0 || inserted.has(id));
-
     return NextResponse.json({
-      accepted_event_ids: acceptedEventIds,
-      duplicate_event_ids: allowedRecords
-        .map((record) => record.event_id)
-        .filter((id) => !acceptedEventIds.includes(id)),
+      accepted_event_ids: persisted.acceptedIds,
+      duplicate_event_ids: persisted.duplicateIds,
       rejected_event_ids: rejectedEventIds,
-      received: acceptedEventIds.length,
-      storage: "playback_logs",
+      received: persisted.acceptedIds.length,
+      storage: persisted.storage,
     });
   } catch (err) {
     console.error("Impression ingest failed:", err);

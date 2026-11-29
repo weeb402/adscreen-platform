@@ -227,6 +227,7 @@ export async function GET(req: NextRequest) {
       server_now_ms: Date.now(),
       sync_group_id: syncMeta.syncGroupId,
       playlist_started_at_ms: toEpochMs(syncMeta.playlistStartedAt),
+      sync_epoch_ms: toEpochMs(syncMeta.playlistStartedAt),
       ticker,
       message: items.length === 0 ? "Screen connected and waiting for ads." : undefined,
     });

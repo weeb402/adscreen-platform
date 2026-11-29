@@ -52,7 +52,7 @@ async function handle(request: NextRequest) {
     .select(
       "id, org_id, name, last_seen_at, last_heartbeat_at, offline_alert_sent_at, created_at"
     )
-    .eq("status", "active")
+    .in("status", ["active", "online"])
     .is("offline_alert_sent_at", null);
 
   if (error) {

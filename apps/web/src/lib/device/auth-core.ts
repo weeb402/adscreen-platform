@@ -1,4 +1,5 @@
 import { hashSha256, timingSafeEqualStrings } from "./crypto.ts";
+import { isEnrolledDeviceStatus } from "./status.ts";
 
 export type DeviceAuthError = {
   code: string;
@@ -102,7 +103,7 @@ export function evaluateDeviceCredential(input: {
     };
   }
 
-  if (device.status !== "active") {
+  if (!isEnrolledDeviceStatus(device.status)) {
     return {
       ok: false,
       code: "DEVICE_INACTIVE",

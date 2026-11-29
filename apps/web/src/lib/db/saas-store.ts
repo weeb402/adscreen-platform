@@ -14,6 +14,7 @@ import {
   normalizeTickerSpeed,
 } from "@/lib/media/client-ads";
 import { resolveDeviceMuted } from "@/lib/device/settings";
+import { isEnrolledDeviceStatus } from "@/lib/device/status";
 import crypto from "node:crypto";
 import {
   ClientOrganization,
@@ -162,7 +163,7 @@ export async function getAdminPlatformMetrics() {
   for (const d of activeDevices) {
     const heartbeat = lastHeartbeatAt(d);
     const lastSeen = heartbeat ? new Date(heartbeat).getTime() : 0;
-    const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && d.status === "active";
+    const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && isEnrolledDeviceStatus(d.status);
     if (isOnline) {
       onlineCount++;
       if (d.kiosk_active && !d.paused) {
@@ -329,7 +330,7 @@ export async function getAdminAllScreensList(): Promise<{
     const org = orgs.find((o) => o.id === d.org_id);
     const heartbeat = lastHeartbeatAt(d);
     const lastSeen = heartbeat ? new Date(heartbeat).getTime() : 0;
-    const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && d.status === "active";
+    const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && isEnrolledDeviceStatus(d.status);
 
     let state: "unpaired" | "idle" | "playing" | "paused" | "offline" = "offline";
     if (d.status === "pending") state = "unpaired";
@@ -471,7 +472,7 @@ export async function getClientPortalData({
     devicesResult.data.map(async (d) => {
       const heartbeat = lastHeartbeatAt(d);
       const lastSeen = heartbeat ? new Date(heartbeat).getTime() : 0;
-      const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && d.status === "active";
+      const isOnline = now - lastSeen < ONLINE_THRESHOLD_MS && isEnrolledDeviceStatus(d.status);
 
       const reportedPlaybackState =
         typeof d.playback_state === "string" ? d.playback_state.trim().toLowerCase() : "";

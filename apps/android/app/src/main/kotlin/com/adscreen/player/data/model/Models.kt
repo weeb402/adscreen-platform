@@ -64,6 +64,8 @@ data class ManifestResponse(
     @SerialName("server_now_ms") val serverNowMs: Long? = null,
     @SerialName("sync_group_id") val syncGroupId: String? = null,
     @SerialName("playlist_started_at_ms") val playlistStartedAtMs: Long? = null,
+    /** Canonical sync epoch used for exact playlist position alignment. */
+    @SerialName("sync_epoch_ms") val syncEpochMs: Long? = null,
     @SerialName("ticker") val ticker: TickerConfig? = null
 ) {
     val effectiveMuted: Boolean

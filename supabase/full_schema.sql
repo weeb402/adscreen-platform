@@ -30,8 +30,20 @@ do $$ begin
 exception when duplicate_object then null;
 end $$;
 do $$ begin
-  create type device_status as enum ('pending', 'active', 'revoked');
+  create type device_status as enum ('pending', 'active', 'online', 'revoked');
 exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  if not exists (
+    select 1 from pg_type t
+    join pg_enum e on e.enumtypid = t.oid
+    where t.namespace = 'public'::regnamespace
+      and t.typname = 'device_status'
+      and e.enumlabel = 'online'
+  ) then
+    alter type public.device_status add value 'online';
+  end if;
 end $$;
 do $$ begin
   create type orientation_mode as enum ('auto', 'landscape', 'portrait');
@@ -868,7 +880,7 @@ begin
     );
   end if;
 
-  if v_device.status != 'active' then
+  if v_device.status::text not in ('active', 'online') then
     return jsonb_build_object(
       'error', jsonb_build_object('code', 'DEVICE_INACTIVE', 'message', 'Device is not active'),
       'status', v_device.status

@@ -221,6 +221,15 @@ console.log("--- Starting Device API & Cryptography Unit Test Suite ---");
     { ok: true }
   );
 
+  assert.deepEqual(
+    evaluateDeviceCredential({
+      device: { status: "online" },
+      credential: { secret_hash: secretHash },
+      deviceSecret: secret,
+    }),
+    { ok: true }
+  );
+
   const wrongSecret = evaluateDeviceCredential({
     device: { status: "active" },
     credential: { secret_hash: secretHash },
@@ -256,7 +265,7 @@ console.log("--- Starting Device API & Cryptography Unit Test Suite ---");
   assert.equal(notEnrolled.ok, false);
   assert.equal(notEnrolled.code, "UNAUTHORIZED");
 
-  console.log("  ✓ Valid/revoked/inactive/wrong-secret credential paths verified");
+  console.log("  ✓ Valid/online/revoked/inactive/wrong-secret credential paths verified");
 }
 
 console.log("--- All 10 Device API & Crypto Tests Passed Cleanly ---");

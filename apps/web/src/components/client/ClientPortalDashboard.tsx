@@ -50,6 +50,7 @@ import {
 } from "@/lib/types/saas";
 import { ProofOfPlayCard } from "@/components/analytics/ProofOfPlayCard";
 import { DeviceConnectivityBadges } from "@/components/device/DeviceConnectivityBadges";
+import { isEnrolledDeviceStatus } from "@/lib/device/status";
 import { TutorialVideoPlayer } from "@/components/TutorialVideoPlayer";
 import {
   CLIENT_UPLOAD_MAX_BYTES,
@@ -1080,7 +1081,7 @@ export function ClientPortalDashboard({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {screens.map((screen) => {
                 const isSelected = selectedScreenIds.includes(screen.id);
-                const isOnline = screen.state !== "offline" && screen.status === "active";
+                const isOnline = screen.state !== "offline" && isEnrolledDeviceStatus(screen.status);
                 const summary = summaries[screen.id];
                 return (
                   <div
@@ -1555,7 +1556,7 @@ export function ClientPortalDashboard({
                 <div className="space-y-4">
                   {screens.map((screen) => {
                     const current = perScreenMediaIds[screen.id] ?? [];
-                    const isOnline = screen.state !== "offline" && screen.status === "active";
+                    const isOnline = screen.state !== "offline" && isEnrolledDeviceStatus(screen.status);
                     return (
                       <div key={screen.id} className="rounded-2xl border border-neutral-800 bg-neutral-950 p-4 sm:p-5">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">

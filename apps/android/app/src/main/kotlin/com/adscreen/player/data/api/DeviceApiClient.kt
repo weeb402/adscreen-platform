@@ -11,6 +11,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Thrown when the backend rejects a device credential with HTTP 401. This
@@ -31,6 +32,15 @@ class DeviceApiClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    /** Last HTTP status observed by the diagnostic overlay (0 = no response). */
+    private val lastManifestHttpCode = AtomicInteger(0)
+    private val lastHeartbeatHttpCode = AtomicInteger(0)
+    private val lastImpressionsHttpCode = AtomicInteger(0)
+
+    val manifestHttpCode: Int get() = lastManifestHttpCode.get()
+    val heartbeatHttpCode: Int get() = lastHeartbeatHttpCode.get()
+    val impressionsHttpCode: Int get() = lastImpressionsHttpCode.get()
 
     suspend fun claim(serverUrl: String, pairingCode: String, appVersion: String): Result<ClaimResponse> =
         withContext(Dispatchers.IO) {
@@ -85,6 +95,7 @@ class DeviceApiClient(
             }
 
             val response = client.newCall(reqBuilder.build()).execute()
+            lastManifestHttpCode.set(response.code)
 
             if (response.code == 304) {
                 return@withContext ManifestResult.NotModified
@@ -105,6 +116,7 @@ class DeviceApiClient(
                 ManifestResult.Error(Exception("Manifest fetch error (${response.code}): $bodyStr"))
             }
         } catch (e: Exception) {
+            lastManifestHttpCode.set(0)
             ManifestResult.Error(e)
         }
     }
@@ -125,6 +137,7 @@ class DeviceApiClient(
                 .build()
 
             val response = client.newCall(request).execute()
+            lastHeartbeatHttpCode.set(response.code)
             val bodyStr = response.body?.string() ?: ""
 
             if (response.code == 401) {
@@ -137,6 +150,7 @@ class DeviceApiClient(
                 Result.failure(Exception("Heartbeat failed (${response.code}): $bodyStr"))
             }
         } catch (e: Exception) {
+            lastHeartbeatHttpCode.set(0)
             Result.failure(e)
         }
     }
@@ -254,6 +268,7 @@ class DeviceApiClient(
                 .build()
 
             val response = client.newCall(request).execute()
+            lastImpressionsHttpCode.set(response.code)
             val bodyStr = response.body?.string() ?: ""
 
             if (response.code == 401) {
@@ -274,6 +289,7 @@ class DeviceApiClient(
                 Result.failure(Exception("Impressions post failed (${response.code}): $bodyStr"))
             }
         } catch (e: Exception) {
+            lastImpressionsHttpCode.set(0)
             Result.failure(e)
         }
     }
