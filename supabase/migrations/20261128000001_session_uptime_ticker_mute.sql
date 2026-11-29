@@ -7,8 +7,15 @@
 -- Device uptime is now derived from explicit online sessions rather than
 -- hardware boot time (which is not available on all Android boards).
 -- ==============================================================================
+alter table public.playback_logs
+  add column if not exists event_id text,
+  add column if not exists media_title text,
+  add column if not exists media_type text,
+  add column if not exists duration_ms bigint not null default 0,
+  add column if not exists actual_play_ms bigint not null default 0;
 
 alter table public.devices
+  add column if not exists is_muted boolean not null default false,
   add column if not exists muted boolean not null default false,
   add column if not exists ticker_enabled boolean not null default false,
   add column if not exists ticker_text text not null default '',
