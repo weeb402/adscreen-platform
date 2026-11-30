@@ -1,10 +1,9 @@
 /**
- * Canonical proof-of-play ingestion path for the v1.5.0 Android player.
- *
- * The durable device queue posts to this route; the implementation is shared
- * with `/api/v1/player/impressions` so both paths use identical validation,
- * tenant ownership checks and event_id deduplication.
+ * Backwards-compatible ingestion path. The durable Android telemetry queue
+ * posts here; the implementation is shared with the canonical v1 route so
+ * tenant ownership, idempotency and playback_logs writes never drift.
  */
-export { POST } from "@/app/api/v1/player/impressions/route";
+export { POST } from "@/app/api/v1/device/proof-of-play/route";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";

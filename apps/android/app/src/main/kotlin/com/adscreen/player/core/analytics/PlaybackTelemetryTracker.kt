@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicLong
 private const val FLUSH_INTERVAL_MS = 30_000L
 private const val RUNTIME_TICK_MS = 10_000L
 private const val MAX_BATCH_SIZE = 100
+private const val MIN_VERIFIED_PLAY_MS = 1_000L
 private val FLUSH_BACKOFF_MS = longArrayOf(1_000L, 2_000L, 4_000L)
 
 /**
@@ -283,8 +284,9 @@ class PlaybackTelemetryTracker(
         val mediaId = item.mediaId.ifBlank { item.id }.ifBlank { "unknown" }
         val endedAt = nowIso8601()
         val activeMs = session.consumeActiveMs().coerceAtMost(durationMs.coerceAtLeast(0L))
-        // A skipped/unrendered asset is not a verified impression.
-        if (activeMs <= 0L) return
+        // VERIFIED PLAYS require at least one real second of display time.
+        // Short sync jumps and skipped/unrendered assets are not impressions.
+        if (activeMs < MIN_VERIFIED_PLAY_MS) return
 
         stateMutex.withLock {
             if (state.events.any { it.eventId == session.eventId }) return@withLock
@@ -333,6 +335,9 @@ class PlaybackTelemetryTracker(
                 if (failure is DeviceUnpairedException) return
             } else {
                 val response = result.getOrNull()
+                // A 200 with ok=false means the server explicitly refused the
+                // batch. Keep every event in the durable retry queue.
+                if (response != null && !response.ok) return
                 val accepted = response?.acceptedEventIds?.toSet().orEmpty()
                 val duplicates = response?.duplicateEventIds?.toSet().orEmpty()
                 val rejected = response?.rejectedEventIds?.toSet().orEmpty()

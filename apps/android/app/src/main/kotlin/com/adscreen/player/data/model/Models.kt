@@ -80,6 +80,8 @@ data class HeartbeatRequest(
     @SerialName("current_item") val currentItem: String? = null,
     @SerialName("storage_free_bytes") val storageFreeBytes: Long = 0L,
     @SerialName("playback_state") val playbackState: String = "idle",
+    /** v1.6.1 truthful ExoPlayer rendering state: playing while rendering, idle otherwise. */
+    @SerialName("live_state") val liveState: String = "idle",
     @SerialName("hardware_info") val hardwareInfo: Map<String, String> = emptyMap(),
     // v1.5.0 connectivity telemetry. Nullable so older servers ignore them.
     @SerialName("activated_at") val activatedAt: String? = null,
@@ -92,10 +94,13 @@ data class HeartbeatRequest(
 
 @Serializable
 data class HeartbeatResponse(
+    @SerialName("ok") val ok: Boolean = true,
     @SerialName("server_time") val serverTime: String = "",
     @SerialName("commands_pending") val commandsPending: Boolean = false,
     @SerialName("kiosk_desired") val kioskDesired: Boolean = true,
     @SerialName("paused") val paused: Boolean = false,
+    @SerialName("playback_state") val playbackState: String? = null,
+    @SerialName("live_state") val liveState: String? = null,
     @SerialName("muted") val muted: Boolean? = null,
     @SerialName("is_muted") val legacyMuted: Boolean? = null
 ) {
@@ -253,6 +258,7 @@ data class ImpressionsBatchRequest(
 
 @Serializable
 data class ImpressionsBatchResponse(
+    @SerialName("ok") val ok: Boolean = true,
     @SerialName("accepted_event_ids") val acceptedEventIds: List<String> = emptyList(),
     @SerialName("duplicate_event_ids") val duplicateEventIds: List<String> = emptyList(),
     @SerialName("rejected_event_ids") val rejectedEventIds: List<String> = emptyList(),

@@ -6,6 +6,7 @@ import {
   normalizeRange,
   proofOfPlayCsv,
 } from "@/lib/analytics/proof-of-play";
+import { ENROLLED_DEVICE_STATUSES } from "@/lib/device/status";
 
 export const dynamic = "force-dynamic";
 
@@ -43,6 +44,7 @@ export async function GET(request: NextRequest) {
         .select("id")
         .eq("id", requestedDeviceId)
         .eq("org_id", member.org_id)
+        .in("status", [...ENROLLED_DEVICE_STATUSES])
         .maybeSingle();
       if (deviceError) {
         return NextResponse.json(

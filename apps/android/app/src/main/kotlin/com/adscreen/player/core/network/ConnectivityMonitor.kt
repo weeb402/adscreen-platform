@@ -37,7 +37,8 @@ data class HeartbeatContext(
     val kioskActive: Boolean,
     val currentItem: String?,
     val storageFreeBytes: Long,
-    val playbackState: String
+    val playbackState: String,
+    val liveState: String = "idle"
 )
 
 /** Exact facts sent to /api/v1/device/heartbeat. */
@@ -108,11 +109,11 @@ class ConnectivityMonitor(
                     launchEvaluate("wifi-lost")
                 }
             }
-            // No VALIDATED filter: Wi-Fi-only networks must also be observed so
-            // the portal can show "Wi-Fi Only (No Internet)".
-            val request = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .build()
+            // Observe every network. A TRANSPORT_WIFI-only filter silently
+            // misses AOSP boards whose firmware reports the wireless link as
+            // Ethernet/other, while a VALIDATED-only filter misses Wi-Fi with no
+            // uplink (which the portal must still report honestly).
+            val request = NetworkRequest.Builder().build()
             cm.registerNetworkCallback(request, networkCallback)
             callback = networkCallback
         } catch (_: Exception) {
@@ -144,14 +145,21 @@ class ConnectivityMonitor(
     private suspend fun evaluate(reason: String) = evaluateMutex.withLock {
         val before = store.read()
         val wifi = detectWifi()
+        // Some AOSP signage firmware omits TRANSPORT_WIFI and/or
+        // NET_CAPABILITY_VALIDATED even though the HTTPS path works. The probe
+        // is authoritative: a successful /api/health response means this screen
+        // is on a usable wireless link and must be reported as Wi-Fi connected.
+        val probeOk = probeInternet()
+        val linkConnected = wifi.connected || wifi.validated || probeOk
+        val validated = wifi.validated || probeOk
         var eventType = "heartbeat"
 
         when {
-            wifi.connected && !before.wifiConnected -> {
+            linkConnected && !before.wifiConnected -> {
                 store.setWifiConnected(true, nowIso8601())
                 eventType = "wifi_connected"
             }
-            !wifi.connected && before.wifiConnected -> {
+            !linkConnected && before.wifiConnected -> {
                 verifiedNotified = false
                 store.setWifiDisconnected()
                 eventType = "wifi_lost"
@@ -160,13 +168,14 @@ class ConnectivityMonitor(
 
         val state = store.read()
         if (!state.wifiConnected) {
-            retryJob?.cancel()
-            retryJob = null
+            // Keep polling: a validated network may appear without a callback
+            // when firmware reports no TRANSPORT_WIFI at all.
+            startRetryLoop()
             if (eventType == "wifi_lost") sendHeartbeat(eventType)
             return@withLock
         }
 
-        if (!wifi.validated || !probeInternet()) {
+        if (!validated) {
             if (state.hasInternet) {
                 verifiedNotified = false
                 store.setInternetLost()
@@ -206,7 +215,7 @@ class ConnectivityMonitor(
             while (isActive) {
                 delay(RETRY_INTERVAL_MS)
                 val state = store.read()
-                if (!state.wifiConnected || state.hasInternet) break
+                if (state.hasInternet) break
                 evaluate("30s-retry")
             }
         }
@@ -215,28 +224,32 @@ class ConnectivityMonitor(
     private fun detectWifi(): WifiNetwork {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return WifiNetwork(false, false)
+        var validatedFallback = false
         try {
             for (network in cm.allNetworks) {
                 val caps = cm.getNetworkCapabilities(network) ?: continue
+                val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                    return WifiNetwork(
-                        connected = true,
-                        validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    )
+                    return WifiNetwork(connected = true, validated = validated)
                 }
+                if (validated) validatedFallback = true
             }
             val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-            if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
-                return WifiNetwork(
-                    connected = true,
-                    validated = activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            if (activeCaps != null) {
+                val activeValidated =
+                    activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                         activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                )
+                if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return WifiNetwork(connected = true, validated = activeValidated)
+                }
+                if (activeValidated) validatedFallback = true
             }
         } catch (_: Exception) {
         }
-        return WifiNetwork(false, false)
+        // TRANSPORT_WIFI is missing on some AOSP boards; a validated data path
+        // is still enough to report the screen as wirelessly connected.
+        return WifiNetwork(connected = false, validated = validatedFallback)
     }
 
     private suspend fun probeInternet(): Boolean = withContext(Dispatchers.IO) {
@@ -267,6 +280,7 @@ class ConnectivityMonitor(
             currentItem = context.currentItem,
             storageFreeBytes = context.storageFreeBytes,
             playbackState = context.playbackState,
+            liveState = context.liveState,
             activatedAt = state.activatedAt,
             wifiConnected = state.wifiConnected,
             wifiConnectedAt = state.wifiConnectedAt,

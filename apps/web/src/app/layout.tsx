@@ -1,18 +1,18 @@
 import type { Metadata } from "next";
-import { Archivo, DM_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { APP_NAME } from "@/lib/constants";
 
-const archivo = Archivo({
-  subsets: ["latin"],
-  weight: ["800", "900"],
+const archivo = localFont({
+  src: "../fonts/Archivo-latin.woff2",
+  weight: "800 900",
   variable: "--font-archivo",
   display: "swap",
 });
 
-const dmSans = DM_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
+const dmSans = localFont({
+  src: "../fonts/DMSans-latin.woff2",
+  weight: "400 700",
   variable: "--font-dm-sans",
   display: "swap",
 });

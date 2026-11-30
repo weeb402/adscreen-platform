@@ -217,6 +217,9 @@ export async function POST(request: NextRequest) {
     const storageFreeBytes = field("storage_free_bytes", "storageFreeBytes");
     const hardwareInfo = field("hardware_info", "hardwareInfo");
     const playbackState = field("playback_state", "playbackState");
+    // v1.6.1 players report the actual ExoPlayer rendering state here. Older
+    // players keep using playback_state, which remains supported below.
+    const liveState = field("live_state", "liveState");
 
     if (appVersion !== undefined && appVersion !== null) baseUpdate.app_version = String(appVersion);
     if (kioskCapability !== undefined && kioskCapability !== null) {
@@ -230,6 +233,12 @@ export async function POST(request: NextRequest) {
       const allowed = new Set(["idle", "syncing", "playing", "error"]);
       const normalized = playbackState.trim().toLowerCase();
       if (allowed.has(normalized)) baseUpdate.playback_state = normalized;
+    }
+    if (typeof liveState === "string") {
+      const normalized = liveState.trim().toLowerCase();
+      if (normalized === "playing" || normalized === "idle") {
+        baseUpdate.playback_state = normalized;
+      }
     }
 
     // Deployment-order resilient writes: keep the heartbeat (and its telemetry)
@@ -315,6 +324,8 @@ export async function POST(request: NextRequest) {
       commands_pending: (count || 0) > 0,
       kiosk_desired: updated?.kiosk_desired ?? device.kiosk_desired ?? true,
       paused: updated?.paused ?? device.paused ?? false,
+      playback_state: baseUpdate.playback_state ?? null,
+      live_state: baseUpdate.playback_state ?? null,
       muted,
       is_muted: muted,
     });

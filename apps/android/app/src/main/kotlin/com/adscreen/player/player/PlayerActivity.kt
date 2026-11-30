@@ -19,7 +19,9 @@ import android.os.Environment
 import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -121,6 +123,8 @@ import kotlin.math.abs
 import kotlin.math.max
 
 private const val SYNC_DRIFT_TOLERANCE_MS = 1200L
+private const val DIAGNOSTIC_GESTURE_WINDOW_MS = 2_500L
+private const val DIAGNOSTIC_GESTURE_COUNT = 5
 private const val FORCE_SYNC_DEBOUNCE_MS = 2_000L
 /** v1.3.4: while idle, bypass cached ETags every 10s until media is playable. */
 private const val IDLE_CONTENT_RETRY_MS = 10_000L
@@ -219,6 +223,9 @@ class PlayerActivity : ComponentActivity() {
     private val isPausedState = mutableStateOf(false)
     private val tickerState = mutableStateOf(TickerConfig())
     private val remoteMutedState = mutableStateOf(true)
+    /** Set by the composable frame loop; powers truthful live_state heartbeats. */
+    @Volatile
+    private var contentRendering = false
     @Volatile
     private var savedMusicVolume: Int? = null
     /** Visible on the idle "Ready — Waiting for Content" screen. */
@@ -258,10 +265,11 @@ class PlayerActivity : ComponentActivity() {
     private val showPinDialog = mutableStateOf(false)
     private val pinError = mutableStateOf<String?>(null)
 
-    // Hidden diagnostics: 5 taps or a 3-second press in the top-right corner.
+    // Hidden diagnostics: 5 taps or 5 hardware-key presses within 2.5 seconds,
+    // handled at Activity level so Compose overlays cannot double-count them.
     private val diagnosticOverlayVisible = mutableStateOf(false)
     private val diagnosticSnapshot = mutableStateOf("")
-    private val topRightTapTimes = mutableListOf<Long>()
+    private val diagnosticGestureTimes = mutableListOf<Long>()
     private var diagnosticHideJob: Job? = null
 
     // OTA update dialog
@@ -322,7 +330,7 @@ class PlayerActivity : ComponentActivity() {
         acquirePlaybackWifiLock()
 
         Log.i(TAG, "OTA auto-update is commented out for manual version testing")
-        Log.i(TAG, "Screen pinning / Lock Task Mode is commented out for manual version testing")
+        Log.i(TAG, "Screen pinning / Lock Task Mode is enabled for commercial handover")
 
         // Commercial panels frequently boot with the Wi-Fi radio switched off
         // and no one on site to open Settings. Reclaim it immediately and keep
@@ -450,6 +458,9 @@ class PlayerActivity : ComponentActivity() {
                                             isPaused = isPaused,
                                             muted = remoteMuted,
                                             startOffsetMs = startOffsetMs,
+                                            onRenderingStateChanged = { rendering ->
+                                                contentRendering = rendering
+                                            },
                                             onItemFinished = {
                                                 advanceNextItem()
                                             }
@@ -508,7 +519,9 @@ class PlayerActivity : ComponentActivity() {
 
                             // Hidden admin exit gesture: 5 rapid taps in the top-left corner within 3 seconds
                             CornerTapTarget(Alignment.TopStart, enableExitGesture = true)
-                            CornerTapTarget(Alignment.TopEnd, enableDiagnosticGesture = true)
+                            // Diagnostics are handled by dispatchTouchEvent; do
+                            // not also count Compose taps here.
+                            CornerTapTarget(Alignment.TopEnd)
                             CornerTapTarget(Alignment.BottomStart)
                             CornerTapTarget(Alignment.BottomEnd)
 
@@ -1064,14 +1077,11 @@ class PlayerActivity : ComponentActivity() {
             } catch (e: Exception) {
                 Log.w(TAG, "exitKiosk during recovery unlock failed", e)
             }
-            // TODO(RE-ENABLE-KIOSK-PINNING): Uncomment after multi-version APK testing is complete
-            /* KIOSK_PINNING_DISABLED_FOR_TESTING
             try {
                 stopLockTask()
             } catch (_: Exception) {
                 // Not in lock task mode, or OEM rejected the call.
             }
-            */
             isKioskActiveState.value = false
             technicianMessage.value = message
             technicianPanelVisible.value = true
@@ -1115,13 +1125,10 @@ class PlayerActivity : ComponentActivity() {
             kioskManager.exitKiosk(this)
         } catch (_: Exception) {
         }
-        // TODO(RE-ENABLE-KIOSK-PINNING): Uncomment after multi-version APK testing is complete
-        /* KIOSK_PINNING_DISABLED_FOR_TESTING
         try {
             stopLockTask()
         } catch (_: Exception) {
         }
-        */
         isKioskActiveState.value = false
         technicianPanelVisible.value = false
 
@@ -1209,13 +1216,10 @@ class PlayerActivity : ComponentActivity() {
             kioskManager.exitKiosk(this)
         } catch (_: Exception) {
         }
-        // TODO(RE-ENABLE-KIOSK-PINNING): Uncomment after multi-version APK testing is complete
-        /* KIOSK_PINNING_DISABLED_FOR_TESTING
         try {
             stopLockTask()
         } catch (_: Exception) {
         }
-        */
         try {
             val uninstall = Intent(
                 Intent.ACTION_DELETE,
@@ -1867,6 +1871,16 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * v1.6.1 live state. The composable frame loop sets [contentRendering] only
+     * while an ad is actually on screen (ExoPlayer READY+playing for video), so
+     * a paused screen or empty playlist can never report "playing".
+     */
+    private fun computeLiveState(): String {
+        if (isPausedState.value || activePlaylist.isEmpty() || !contentRendering) return "idle"
+        return "playing"
+    }
+
     private fun startHeartbeatLoop() {
         if (heartbeatJob?.isActive == true) return
         heartbeatJob = lifecycleScope.launch(Dispatchers.IO) {
@@ -1882,7 +1896,9 @@ class PlayerActivity : ComponentActivity() {
 
                     val currentItemTitle = activePlaylist.getOrNull(currentItemIndex.intValue)?.title
 
-                    val playbackState = withContext(Dispatchers.Main) { computePlaybackState() }
+                    val (playbackState, liveState) = withContext(Dispatchers.Main) {
+                        computePlaybackState() to computeLiveState()
+                    }
                     val connectivity = connectivityMonitor.snapshot()
                     val heartbeatReq = HeartbeatRequest(
                         appVersion = BuildConfig.VERSION_NAME,
@@ -1891,6 +1907,7 @@ class PlayerActivity : ComponentActivity() {
                         currentItem = currentItemTitle,
                         storageFreeBytes = freeBytes,
                         playbackState = playbackState,
+                        liveState = liveState,
                         activatedAt = connectivity.activatedAt,
                         wifiConnected = connectivity.wifiConnected,
                         wifiConnectedAt = connectivity.wifiConnectedAt,
@@ -1906,8 +1923,10 @@ class PlayerActivity : ComponentActivity() {
                     }
                     hbResult.getOrNull()?.let { applyHeartbeatResponse(it) }
 
-                    // 2. Flush pending events & playback logs
+                    // 2. Flush pending events & durable proof-of-play logs.
+                    // Both queues retry on the next heartbeat if offline.
                     flushTelemetry(serverUrl, deviceId, secret)
+                    telemetryTracker.flush()
 
                     // If the device is still waiting for content, sync immediately
                     // after each heartbeat instead of waiting for long intervals.
@@ -1942,7 +1961,8 @@ class PlayerActivity : ComponentActivity() {
             kioskActive = kioskManager.isKioskActive(),
             currentItem = activePlaylist.getOrNull(currentItemIndex.intValue)?.title,
             storageFreeBytes = stat.availableBlocksLong * stat.blockSizeLong,
-            playbackState = computePlaybackState()
+            playbackState = computePlaybackState(),
+            liveState = computeLiveState()
         )
     }
 
@@ -2118,12 +2138,24 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun onDiagnosticCornerTapped() {
+    /** Five taps anywhere, counted once at Activity level. */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) recordDiagnosticGesture()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    /** Five hardware-key presses also reveal the same diagnostic HUD. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) recordDiagnosticGesture()
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun recordDiagnosticGesture() {
         val now = System.currentTimeMillis()
-        topRightTapTimes.add(now)
-        topRightTapTimes.removeAll { now - it > 3000 }
-        if (topRightTapTimes.size >= 5) {
-            topRightTapTimes.clear()
+        diagnosticGestureTimes.add(now)
+        diagnosticGestureTimes.removeAll { now - it > DIAGNOSTIC_GESTURE_WINDOW_MS }
+        if (diagnosticGestureTimes.size >= DIAGNOSTIC_GESTURE_COUNT) {
+            diagnosticGestureTimes.clear()
             showDiagnosticOverlay()
         }
     }
@@ -2137,13 +2169,13 @@ class PlayerActivity : ComponentActivity() {
             deviceId.replace("-", "").take(8).uppercase(Locale.US)
         }
         diagnosticSnapshot.value = listOf(
-            "App: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+            "App Version: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
             "Device ID: ${deviceId.ifBlank { "UNPAIRED" }}",
-            "Device code: $code",
+            "Device Code: $code",
             "Heartbeat HTTP: ${apiClient.heartbeatHttpCode}",
-            "Play-log HTTP: ${apiClient.impressionsHttpCode}",
+            "Play Log HTTP: ${apiClient.impressionsHttpCode}",
             "Muted: ${remoteMutedState.value}",
-            "Sync offset: ${serverClockOffsetMs} ms"
+            "Sync Offset (ms): $serverClockOffsetMs"
         ).joinToString("\n")
         diagnosticOverlayVisible.value = true
         diagnosticHideJob?.cancel()
@@ -2231,22 +2263,17 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun BoxScope.CornerTapTarget(
         alignment: Alignment,
-        enableExitGesture: Boolean = false,
-        enableDiagnosticGesture: Boolean = false
+        enableExitGesture: Boolean = false
     ) {
         Box(
             modifier = Modifier
                 .align(alignment)
                 .size(72.dp)
                 .background(Color.Transparent)
-                .pointerInput(enableExitGesture, enableDiagnosticGesture) {
+                .pointerInput(enableExitGesture) {
                     detectTapGestures(
                         onTap = {
                             if (enableExitGesture) onAdminCornerTapped()
-                            if (enableDiagnosticGesture) onDiagnosticCornerTapped()
-                        },
-                        onLongPress = {
-                            if (enableDiagnosticGesture) showDiagnosticOverlay()
                         }
                     )
                 }
@@ -2296,6 +2323,7 @@ fun PlayerItemView(
     isPaused: Boolean,
     muted: Boolean = true,
     startOffsetMs: Long = 0L,
+    onRenderingStateChanged: (Boolean) -> Unit,
     onItemFinished: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2306,8 +2334,12 @@ fun PlayerItemView(
     val impressionCompleted = remember(impressionSession) { AtomicBoolean(false) }
     val freezeRecovered = remember(item.id, offsetMs) { AtomicBoolean(false) }
 
-    fun finishImpression(actualDurationMs: Long = remainingSlotMs) {
+    fun finishImpression(
+        actualDurationMs: Long = remainingSlotMs,
+        advance: Boolean = true
+    ) {
         if (!impressionCompleted.compareAndSet(false, true)) return
+        onRenderingStateChanged(false)
         coroutineScope.launch(Dispatchers.IO) {
             telemetryTracker.completeImpression(
                 session = impressionSession,
@@ -2316,7 +2348,17 @@ fun PlayerItemView(
                 deviceOnlineDuringPlay = telemetryTracker.isDeviceOnline()
             )
         }
-        onItemFinished()
+        if (advance) onItemFinished()
+    }
+
+    // A sync-driven jump changes the composable key. Finalize the impression on
+    // disposal without advancing again; the tracker only records it when it was
+    // displayed for >=1000ms.
+    DisposableEffect(impressionSession) {
+        onDispose {
+            onRenderingStateChanged(false)
+            finishImpression(advance = false)
+        }
     }
 
     when (item.type) {
@@ -2367,6 +2409,8 @@ fun PlayerItemView(
                     // but leave small drift alone to avoid stutter.
                     if (offsetMs > 0L && abs(exoPlayer.currentPosition - offsetMs) > SYNC_DRIFT_TOLERANCE_MS) {
                         exoPlayer.seekTo(offsetMs)
+                        // Some OEM audio paths restore stream volume on seek.
+                        exoPlayer.volume = if (muted) 0f else 1f
                     }
                 }
 
@@ -2380,6 +2424,25 @@ fun PlayerItemView(
 
                         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                             enforceMute()
+                            // Natural completion of the current slot.
+                            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                                finishImpression()
+                            }
+                        }
+
+                        override fun onPositionDiscontinuity(
+                            oldPosition: Player.PositionInfo,
+                            newPosition: Player.PositionInfo,
+                            reason: Int
+                        ) {
+                            enforceMute()
+                            // REPEAT_MODE_ONE wraps at the end of a short clip;
+                            // the position moves backwards without a new item.
+                            if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION &&
+                                newPosition.positionMs < oldPosition.positionMs
+                            ) {
+                                finishImpression()
+                            }
                         }
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -2414,6 +2477,7 @@ fun PlayerItemView(
                                 exoPlayer.playWhenReady &&
                                 exoPlayer.playbackState == Player.STATE_READY &&
                                 exoPlayer.isPlaying
+                        onRenderingStateChanged(rendering)
                         if (rendering) {
                             telemetryTracker.addActiveTime(impressionSession, now - last)
                         }
@@ -2515,6 +2579,7 @@ fun PlayerItemView(
                     while (isActive) {
                         delay(200)
                         val now = SystemClock.elapsedRealtime()
+                        onRenderingStateChanged(!isPaused)
                         if (!isPaused) {
                             telemetryTracker.addActiveTime(impressionSession, now - last)
                         }
@@ -2574,6 +2639,7 @@ fun PlayerItemView(
                 while (isActive) {
                     delay(200)
                     val now = SystemClock.elapsedRealtime()
+                    onRenderingStateChanged(!isPaused)
                     if (!isPaused) {
                         telemetryTracker.addActiveTime(impressionSession, now - last)
                     }

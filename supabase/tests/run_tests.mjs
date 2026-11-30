@@ -732,8 +732,95 @@ async function runTestSuite() {
   }
   console.log('✓ TEST 15: OTA lookup returns the latest release and is service-role only.');
 
+  // ==========================================================================
+  // Step 11: v1.6.1 live enrollment, proof-of-play and uptime aggregation
+  // ==========================================================================
+  console.log('\n--- Step 11: v1.6.1 Live State & Analytics ---');
+
+  const onlineDevice = crypto.randomUUID();
+  const revokedDevice = crypto.randomUUID();
+
+  await db.exec(`
+    insert into public.devices (id, org_id, name, status, group_id)
+    values
+      ('${onlineDevice}', '${orgA}', 'Online Screen', 'online', '${groupA}'),
+      ('${revokedDevice}', '${orgA}', 'Revoked Screen', 'revoked', '${groupA}');
+  `);
+
+  const onlineManifest = await db.query(`
+    select public.resolve_device_manifest('${onlineDevice}') as manifest;
+  `);
+  if (onlineManifest.rows[0].manifest?.error) {
+    throw new Error('FAIL: RESOLVER rejected an online (enrolled) device!');
+  }
+  console.log('✓ TEST 16: Manifest resolver accepts online devices.');
+
+  await db.exec(`
+    insert into public.playback_logs
+      (org_id, device_id, media_id, idempotency_key, event_id, started_at, ended_at,
+       duration_ms, actual_play_ms, completed, media_title, media_type)
+    values
+      ('${orgA}', '${deviceA1}', '${media1}', 'v161-active-1', 'v161-active-1',
+       '2026-11-30T00:00:00Z', '2026-11-30T00:00:10Z', 10000, 10000, true,
+       'Image Slide 1', 'image'),
+      ('${orgA}', '${onlineDevice}', '${media2}', 'v161-online-1', 'v161-online-1',
+       '2026-11-30T00:00:10Z', '2026-11-30T00:00:25Z', 15000, 15000, true,
+       'Promo Video', 'video'),
+      ('${orgA}', '${revokedDevice}', '${media1}', 'v161-revoked-1', 'v161-revoked-1',
+       '2026-11-30T00:00:30Z', '2026-11-30T00:00:40Z', 10000, 10000, true,
+       'Image Slide 1', 'image');
+  `);
+
+  const aggregate = await db.query(`
+    select public.proof_of_play_aggregate('2026-11-29T00:00:00Z', '${orgA}', null) as aggregate;
+  `);
+  const agg = aggregate.rows[0].aggregate;
+  if (Number(agg.verified_plays) !== 2) {
+    throw new Error(`FAIL: expected 2 verified plays (active+online), got ${agg.verified_plays}`);
+  }
+  const countedDevices = new Set((agg.per_device || []).map((row) => row.device_id));
+  if (!countedDevices.has(deviceA1) || !countedDevices.has(onlineDevice)) {
+    throw new Error('FAIL: online or active device was excluded from playback aggregate.');
+  }
+  if (countedDevices.has(revokedDevice)) {
+    throw new Error('FAIL: revoked device was included in playback aggregate.');
+  }
+  console.log('✓ TEST 17: Proof-of-play aggregate counts active + online devices only.');
+
+  await db.exec(`
+    insert into public.device_sessions
+      (device_id, org_id, started_at, last_ping_at, ended_at, status,
+       duration_seconds, event_type)
+    values
+      ('${deviceA1}', '${orgA}', '2026-11-30T00:00:00Z', '2026-11-30T00:01:00Z',
+       '2026-11-30T00:01:00Z', 'offline', 60, 'heartbeat'),
+      ('${onlineDevice}', '${orgA}', '2026-11-30T00:00:00Z', '2026-11-30T00:01:00Z',
+       '2026-11-30T00:01:00Z', 'offline', 60, 'wifi_connected'),
+      ('${revokedDevice}', '${orgA}', '2026-11-30T00:00:00Z', '2026-11-30T00:01:00Z',
+       '2026-11-30T00:01:00Z', 'offline', 60, 'heartbeat');
+  `);
+
+  const sessionSummary = await db.query(`
+    select public.device_session_summary(
+      '2026-11-29T00:00:00Z', '2026-11-30T00:02:00Z', '${orgA}', null
+    ) as summary;
+  `);
+  const summary = sessionSummary.rows[0].summary || [];
+  const uptimeMs = summary.reduce((total, row) => total + Number(row.uptime_ms || 0), 0);
+  if (uptimeMs !== 120000) {
+    throw new Error(`FAIL: expected 120000 ms uptime for active+online devices, got ${uptimeMs}`);
+  }
+  if (summary.some((row) => row.device_id === revokedDevice)) {
+    throw new Error('FAIL: revoked device was included in session uptime.');
+  }
+  const onlineSession = summary.find((row) => row.device_id === onlineDevice);
+  if (onlineSession?.sessions?.[0]?.event_type !== 'wifi_connected') {
+    throw new Error('FAIL: session event_type was not preserved in the summary RPC.');
+  }
+  console.log('✓ TEST 18: Uptime sessions include active + online devices and preserve event_type.');
+
   console.log('\n======================================================');
-  console.log('ALL PHASE 1 DATABASE, RLS, IDOR & RESOLVER TESTS PASSED (19/19)');
+  console.log('ALL PHASE 1 DATABASE, RLS, IDOR & RESOLVER TESTS PASSED (21/21)');
   console.log('======================================================\n');
 }
 

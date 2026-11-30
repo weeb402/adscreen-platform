@@ -89,8 +89,6 @@ class KioskManager(private val context: Context) {
         // Keep screen on
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        // TODO(RE-ENABLE-KIOSK-PINNING): Uncomment after multi-version APK testing is complete
-        /* KIOSK_PINNING_DISABLED_FOR_TESTING
         val capability = detectCapability()
         if (capability == KioskCapability.DEVICE_OWNER) {
             try {
@@ -123,8 +121,6 @@ class KioskManager(private val context: Context) {
                 return false
             }
         }
-        */
-        return false
     }
 
     /**
@@ -132,10 +128,7 @@ class KioskManager(private val context: Context) {
      */
     fun exitKiosk(activity: Activity): Boolean {
         try {
-            // TODO(RE-ENABLE-KIOSK-PINNING): Uncomment after multi-version APK testing is complete
-            /* KIOSK_PINNING_DISABLED_FOR_TESTING
             activity.stopLockTask()
-            */
 
             if (detectCapability() == KioskCapability.DEVICE_OWNER) {
                 dpm.setKeyguardDisabled(adminComponent, false)

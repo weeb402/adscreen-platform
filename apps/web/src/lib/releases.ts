@@ -82,10 +82,40 @@ export function prependRelease(
 
 export const ANDROID_RELEASES: AndroidRelease[] = [
   defineRelease({
+    version: "1.6.1",
+    versionCode: 15,
+    releaseDate: "2026-11-30",
+    badge: "Latest • Recommended",
+    buildType: "Signed Release (R8 Hardened)",
+    bestFor:
+      "Commercial standees that must report live playback truthfully, count verified plays exactly, and stay visible in /client and /admin even when firmware reports Wi-Fi incompletely.",
+    highlights: [
+      "Heartbeats now publish live_state=playing only while ExoPlayer is actually rendering, and idle only when paused or the playlist is empty, so /client and /admin uptime reflect real screens.",
+      "Proof-of-Play is logged on natural loop completion and server-driven jumps after at least 1,000 ms on screen, with failed logs queued durably and flushed on reconnect.",
+      "Canonical v1 proof-of-play ingestion resolves tenancy from public.devices, accepts online devices, generates missing idempotency/event IDs, and returns ok:true with explicit accepted, duplicate and rejected event IDs.",
+      "Verified plays, screen runtime, device sessions and Proof-of-Play aggregates now count both active and online devices, while revoked devices stay excluded.",
+      "Validated internet paths with firmware that omits TRANSPORT_WIFI are reported as Wi-Fi connected, with connected-at telemetry and an HTTPS /api/health fallback probe.",
+      "Preserves boot auto-start, FLAG_KEEP_SCREEN_ON, Lock Task/Screen Pinning, enforced mute, frame-driven ticker, 1.2-second server-clock sync and the 5-tap/5-key diagnostic HUD.",
+      "Built for Android 7.0+ (minSdk 24) and signed with the persistent production release key (b250d635…), so sideloaded upgrades keep their signature.",
+    ],
+    improvementsOverPrevious: [
+      "Fixes VERIFIED PLAYS and SCREEN RUNTIME reading zero because online devices were excluded and proof logs were dropped by a mismatched ingestion contract.",
+      "Fixes paired panels appearing offline or with blank connectivity telemetry on AOSP boards that validate internet without advertising a Wi-Fi transport.",
+      "Fixes live-state drift where a paused, idle or empty screen still counted as playing, and makes play logs auditable with 1-second minimum visible time.",
+      "Restores Lock Task/Screen Pinning while leaving OTA updates intentionally paused for controlled rollout.",
+    ],
+    sizeBytes: 3908442,
+    sha256: "c0e3909f1123b3a09274f98ed531bad674a292fc2bd236bc153e770bce633aa5",
+    downloadAvailable: true,
+    filterTags: ["latest", "ota", "sync"],
+    installNote:
+      "Signed with the production release key (b250d635…) so Device Owner screens update silently in place. OTA updates remain paused for controlled rollout; Lock Task/Screen Pinning is enabled.",
+  }),
+  defineRelease({
     version: "1.6.0",
     versionCode: 14,
     releaseDate: "2026-11-29",
-    badge: "Latest • Recommended",
+    badge: "Stable",
     buildType: "Signed Release (R8 Hardened)",
     bestFor:
       "Paired standees that must stay truthfully online, enforce remote mute instantly, keep synced ads on the same frame, and count every verified play.",

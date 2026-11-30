@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ENROLLED_DEVICE_STATUSES } from "@/lib/device/status";
 
 export type AnalyticsRange = "today" | "7d" | "30d";
 
@@ -181,6 +182,7 @@ async function loadDeviceNamesPaginated(
     let query = supabase
       .from("devices")
       .select("id, name")
+      .in("status", [...ENROLLED_DEVICE_STATUSES])
       .order("created_at", { ascending: false })
       .range(from, from + PAGE_SIZE - 1);
     if (orgId) query = query.eq("org_id", orgId);
@@ -204,6 +206,7 @@ async function loadFallbackRows(
     let query = supabase
       .from("devices")
       .select("id, hardware_info")
+      .in("status", [...ENROLLED_DEVICE_STATUSES])
       .order("created_at", { ascending: false })
       .range(from, from + PAGE_SIZE - 1);
     if (orgId) query = query.eq("org_id", orgId);
