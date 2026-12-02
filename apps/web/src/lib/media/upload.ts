@@ -1,9 +1,10 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
-  CLIENT_UPLOAD_ADVICE,
   CLIENT_UPLOAD_MAX_BYTES,
-  CLIENT_UPLOAD_SIZE_ERROR,
+  getUploadAdvice,
+  getUploadLimitBytes,
+  isR2UploadEnabled,
 } from "@/lib/media/limits";
 
 export const MEDIA_BUCKET = "media";
@@ -13,10 +14,11 @@ export const CLIENT_UPLOAD_MIME_TYPES = [
   "image/png",
   "image/webp",
   "video/mp4",
+  "video/quicktime",
 ] as const;
 
 const CLIENT_UPLOAD_ROLES = new Set(["owner", "admin", "editor"]);
-const CLIENT_UPLOAD_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "mp4"]);
+const CLIENT_UPLOAD_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "mp4", "mov"]);
 
 export type ClientUploadContext =
   | {
@@ -140,7 +142,7 @@ export function validateClientUploadMetadata(input: {
   if (!CLIENT_UPLOAD_EXTENSIONS.has(ext)) {
     return {
       ok: false,
-      error: "Unsupported file extension. Allowed extensions: .jpg, .jpeg, .png, .webp, .mp4.",
+      error: "Unsupported file extension. Allowed extensions: .jpg, .jpeg, .png, .webp, .mp4, .mov.",
     };
   }
 
@@ -148,17 +150,10 @@ export function validateClientUploadMetadata(input: {
     return { ok: false, error: "The file is empty or its size is invalid." };
   }
 
-  if (size > CLIENT_UPLOAD_MAX_BYTES) {
-    return {
-      ok: false,
-      error: CLIENT_UPLOAD_SIZE_ERROR,
-    };
-  }
-
   if (!CLIENT_UPLOAD_MIME_TYPES.includes(contentType as (typeof CLIENT_UPLOAD_MIME_TYPES)[number])) {
     return {
       ok: false,
-      error: `Unsupported file format '${contentType || "unknown"}'. Allowed formats: JPG, PNG, WebP, MP4.`,
+      error: `Unsupported file format '${contentType || "unknown"}'. Allowed formats: JPG, PNG, WebP, MP4, MOV.`,
     };
   }
 
@@ -166,9 +161,23 @@ export function validateClientUploadMetadata(input: {
     (contentType === "image/jpeg" && (ext === "jpg" || ext === "jpeg")) ||
     (contentType === "image/png" && ext === "png") ||
     (contentType === "image/webp" && ext === "webp") ||
-    (contentType === "video/mp4" && ext === "mp4");
+    (contentType === "video/mp4" && ext === "mp4") ||
+    (contentType === "video/quicktime" && ext === "mov");
   if (!mimeExtOk) {
     return { ok: false, error: "File extension does not match the provided MIME type." };
+  }
+
+  const maxBytes = getUploadLimitBytes(contentType);
+  if (size > maxBytes) {
+    const maxLabel = isR2UploadEnabled()
+      ? contentType.startsWith("video/")
+        ? "100 MB for videos"
+        : "15 MB for images"
+      : "50 MB";
+    return {
+      ok: false,
+      error: `File exceeds the maximum allowed size of ${maxLabel}. ${getUploadAdvice()}.`,
+    };
   }
 
   return {

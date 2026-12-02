@@ -53,18 +53,16 @@ import { DeviceConnectivityBadges } from "@/components/device/DeviceConnectivity
 import { isEnrolledDeviceStatus } from "@/lib/device/status";
 import { TutorialVideoPlayer } from "@/components/TutorialVideoPlayer";
 import {
-  CLIENT_UPLOAD_MAX_BYTES,
-  CLIENT_UPLOAD_ADVICE,
   CLIENT_STORAGE_QUOTA_BYTES,
   formatStorageUsageMb,
 } from "@/lib/media/limits";
 
-const MAX_UPLOAD_BYTES = CLIENT_UPLOAD_MAX_BYTES;
 const ALLOWED_UPLOAD_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
   "image/webp",
   "video/mp4",
+  "video/quicktime",
 ]);
 const EXTENSION_MIME_TYPES: Record<string, string> = {
   jpg: "image/jpeg",
@@ -72,7 +70,15 @@ const EXTENSION_MIME_TYPES: Record<string, string> = {
   png: "image/png",
   webp: "image/webp",
   mp4: "video/mp4",
+  mov: "video/quicktime",
 };
+
+function getMaxUploadBytes(mime: string, r2UploadEnabled: boolean): number {
+  if (r2UploadEnabled) {
+    return mime.startsWith("video/") ? 100 * 1024 * 1024 : 15 * 1024 * 1024;
+  }
+  return 50 * 1024 * 1024;
+}
 
 type AssignmentMode = "same" | "different";
 
@@ -109,19 +115,23 @@ function resolveUploadMime(file: File): string {
   return EXTENSION_MIME_TYPES[extension] || "";
 }
 
-function validateUploadFile(file: File): string {
+function validateUploadFile(file: File, r2UploadEnabled: boolean): string {
   const mime = resolveUploadMime(file);
   if (!ALLOWED_UPLOAD_MIME_TYPES.has(mime)) {
     throw new Error(
-      `${file.name}: unsupported file type. Allowed formats: JPG, PNG, WebP, MP4.`
+      `${file.name}: unsupported file type. Allowed formats: JPG, PNG, WebP, MP4, MOV.`
     );
   }
   if (file.size <= 0) throw new Error(`${file.name}: the file is empty.`);
-  if (file.size > MAX_UPLOAD_BYTES) {
+  const maxBytes = getMaxUploadBytes(mime, r2UploadEnabled);
+  if (file.size > maxBytes) {
+    const maxLabel = r2UploadEnabled
+      ? mime.startsWith("video/")
+        ? "100 MB"
+        : "15 MB"
+      : "50 MB";
     throw new Error(
-      `${file.name}: file is too large. Maximum allowed size is ${Math.round(
-        MAX_UPLOAD_BYTES / (1024 * 1024)
-      )} MB.`
+      `${file.name}: file is too large. Maximum allowed size is ${maxLabel}.`
     );
   }
   return mime;
@@ -275,6 +285,7 @@ interface ClientPortalProps {
   clientEmail: string;
   isPreview?: boolean;
   hasTutorialVideo?: boolean;
+  r2UploadEnabled?: boolean;
 }
 
 export function ClientPortalDashboard({
@@ -286,6 +297,7 @@ export function ClientPortalDashboard({
   clientEmail,
   isPreview = false,
   hasTutorialVideo = false,
+  r2UploadEnabled = false,
 }: ClientPortalProps) {
   const resolvedInitialScreens = devices ?? initialScreens;
   const resolvedInitialMedia = mediaItems ?? initialMedia;
@@ -607,7 +619,7 @@ export function ClientPortalDashboard({
     let projectedBytes = storageUsedBytes;
 
     try {
-      for (const file of files) validateUploadFile(file);
+      for (const file of files) validateUploadFile(file, r2UploadEnabled);
 
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -1283,7 +1295,9 @@ export function ClientPortalDashboard({
                 </span>
               </div>
               <p className="text-xs text-neutral-400 mt-1">
-                Upload JPG, PNG, WebP and MP4 (up to 50 MB each). Images over 500 KB are automatically resized for faster playback; MP4 files stay untouched. New uploads are available for assignment immediately.
+                {r2UploadEnabled
+                  ? "Upload JPG, PNG, WebP, MP4 and MOV (Max 100 MB video / 15 MB image). Images over 500 KB are automatically resized for faster playback; videos stay untouched."
+                  : "Upload JPG, PNG, WebP and MP4 (up to 50 MB each). Images over 500 KB are automatically resized for faster playback; MP4 files stay untouched."} New uploads are available for assignment immediately.
               </p>
             </div>
             <div>
@@ -1299,7 +1313,7 @@ export function ClientPortalDashboard({
                   type="file"
                   multiple
                   disabled={isSuspended || uploading || storageFull}
-                  accept="image/jpeg,image/png,image/webp,video/mp4"
+                  accept={r2UploadEnabled ? "image/jpeg,image/png,image/webp,video/mp4,video/quicktime,.mov" : "image/jpeg,image/png,image/webp,video/mp4"}
                   onChange={handleFileUpload}
                   className="hidden"
                 />
@@ -1874,7 +1888,7 @@ export function ClientPortalDashboard({
                 </div>
                 <div className="flex items-center justify-between py-1.5 text-xs">
                   <span className="text-neutral-400">Screen Security Kiosk</span>
-                  <span className="text-green-400 font-bold flex items-center gap-1"><Lock className="w-3.5 h-3.5" /> Enforced While Playing</span>
+                  <span className="text-neutral-300 font-bold flex items-center gap-1"><Lock className="w-3.5 h-3.5" /> Screen Pinning Off (Fullscreen Mode)</span>
                 </div>
               </div>
 

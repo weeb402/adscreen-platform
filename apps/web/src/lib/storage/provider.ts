@@ -1,4 +1,6 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
@@ -31,7 +33,11 @@ export interface StorageUploadResult {
 
 export interface StorageProvider {
   readonly name: StorageProviderName;
-  createSignedUploadUrl(orgId: string, filename: string): Promise<StorageUploadResult>;
+  createSignedUploadUrl(
+    orgId: string,
+    filename: string,
+    contentType?: string
+  ): Promise<StorageUploadResult>;
   uploadBytes(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
   getSignedDownloadUrl(path: string, expiresInSeconds?: number): Promise<string>;
   getPublicDownloadUrl(path: string): string | null;
@@ -93,7 +99,11 @@ export class SupabaseStorageProvider implements StorageProvider {
   readonly name = "supabase" as const;
   private bucketName = "media";
 
-  async createSignedUploadUrl(orgId: string, filename: string): Promise<StorageUploadResult> {
+  async createSignedUploadUrl(
+    orgId: string,
+    filename: string,
+    _contentType?: string
+  ): Promise<StorageUploadResult> {
     const supabase = createAdminClient();
     const storagePath = buildStoragePath(orgId, filename);
 
@@ -165,22 +175,28 @@ export class SupabaseStorageProvider implements StorageProvider {
 export class S3StorageProvider implements StorageProvider {
   readonly name = "s3" as const;
 
-  private readonly endpoint: string;
   private readonly bucket: string;
-  private readonly accessKeyId: string;
-  private readonly secretAccessKey: string;
   private readonly region: string;
   private readonly publicBaseUrl: string | null;
+  private readonly client: S3Client;
 
   constructor() {
-    const endpoint = env("S3_ENDPOINT");
-    this.bucket = env("S3_BUCKET");
-    this.accessKeyId = env("S3_ACCESS_KEY_ID");
-    this.secretAccessKey = env("S3_SECRET_ACCESS_KEY");
+    const r2AccountId = env("R2_ACCOUNT_ID");
+    const r2Bucket = env("R2_BUCKET_NAME");
+    const r2AccessKey = env("R2_ACCESS_KEY_ID");
+    const r2SecretKey = env("R2_SECRET_ACCESS_KEY");
+    const r2PublicUrl = env("R2_PUBLIC_URL").replace(/\/+$/, "");
 
-    if (!endpoint || !this.bucket || !this.accessKeyId || !this.secretAccessKey) {
+    const endpoint =
+      env("S3_ENDPOINT") ||
+      (r2AccountId ? `https://${r2AccountId}.r2.cloudflarestorage.com` : "");
+    this.bucket = env("S3_BUCKET") || r2Bucket;
+    const accessKeyId = env("S3_ACCESS_KEY_ID") || r2AccessKey;
+    const secretAccessKey = env("S3_SECRET_ACCESS_KEY") || r2SecretKey;
+
+    if (!endpoint || !this.bucket || !accessKeyId || !secretAccessKey) {
       throw new Error(
-        "S3 storage requires S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY."
+        "Object storage requires R2_ACCOUNT_ID/R2_BUCKET_NAME/R2_ACCESS_KEY_ID/R2_SECRET_ACCESS_KEY or S3_* credentials."
       );
     }
 
@@ -188,87 +204,59 @@ export class S3StorageProvider implements StorageProvider {
     try {
       parsed = new URL(endpoint);
     } catch {
-      throw new Error("S3_ENDPOINT must be a valid https:// URL.");
+      throw new Error("Storage endpoint must be a valid https:// URL.");
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      throw new Error("S3_ENDPOINT must use http:// or https://.");
+      throw new Error("Storage endpoint must use http:// or https://.");
     }
-    this.endpoint = `${parsed.protocol}//${parsed.host}`;
-    this.region = env("S3_REGION") || deriveS3Region(endpoint);
 
-    const publicBase = env("S3_PUBLIC_BASE_URL").replace(/\/+$/, "");
+    this.region = env("S3_REGION") || (r2Bucket ? "auto" : deriveS3Region(endpoint));
+    const publicBase = (env("S3_PUBLIC_BASE_URL") || r2PublicUrl).replace(/\/+$/, "");
     this.publicBaseUrl = publicBase || null;
+
+    this.client = new S3Client({
+      region: this.region,
+      endpoint: `${parsed.protocol}//${parsed.host}`,
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId,
+        secretAccessKey,
+      },
+    });
   }
 
-  private presign(
-    method: "GET" | "PUT" | "DELETE",
-    storagePath: string,
-    expiresInSeconds: number
-  ): string {
-    const expires = Math.max(
-      1,
-      Math.min(Math.floor(expiresInSeconds), 604800)
-    );
-    const now = new Date();
-    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
-    const dateStamp = amzDate.slice(0, 8);
-    const credentialScope = `${dateStamp}/${this.region}/s3/aws4_request`;
-    const canonicalUri = `/${rfc3986(this.bucket)}/${encodeS3Path(storagePath)}`;
-    const host = new URL(this.endpoint).host;
-
-    const queryEntries: Array<[string, string]> = [
-      ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
-      ["X-Amz-Credential", `${this.accessKeyId}/${credentialScope}`],
-      ["X-Amz-Date", amzDate],
-      ["X-Amz-Expires", String(expires)],
-      ["X-Amz-SignedHeaders", "host"],
-    ];
-    const canonicalQuery = queryEntries
-      .map(([key, value]) => `${rfc3986(key)}=${rfc3986(value)}`)
-      .sort()
-      .join("&");
-
-    const canonicalHeaders = `host:${host}\n`;
-    const signedHeaders = "host";
-    const payloadHash = "UNSIGNED-PAYLOAD";
-    const canonicalRequest = `${method}\n${canonicalUri}\n${canonicalQuery}\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
-    const stringToSign = `AWS4-HMAC-SHA256\n${amzDate}\n${credentialScope}\n${sha256Hex(canonicalRequest)}`;
-
-    const signingKey = hmac(
-      hmac(hmac(hmac(`AWS4${this.secretAccessKey}`, dateStamp), this.region), "s3"),
-      "aws4_request"
-    );
-    const signature = hmac(signingKey, stringToSign).toString("hex");
-
-    return `${this.endpoint}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
-  }
-
-  async createSignedUploadUrl(orgId: string, filename: string): Promise<StorageUploadResult> {
+  async createSignedUploadUrl(
+    orgId: string,
+    filename: string,
+    contentType?: string
+  ): Promise<StorageUploadResult> {
     const storagePath = buildStoragePath(orgId, filename);
-    return {
-      uploadUrl: this.presign("PUT", storagePath, 3600),
-      storagePath,
-      provider: "s3",
-    };
+    const command = new PutObjectCommand({
+      Bucket: this.bucket,
+      Key: storagePath,
+      ContentType: contentType || "application/octet-stream",
+    });
+    const uploadUrl = await getSignedUrl(this.client, command, { expiresIn: 3600 });
+    return { uploadUrl, storagePath, provider: "s3" };
   }
 
   async uploadBytes(path: string, bytes: Uint8Array, contentType: string): Promise<void> {
-    const response = await fetch(this.presign("PUT", path, 300), {
-      method: "PUT",
-      headers: { "Content-Type": contentType },
-      body: Buffer.from(bytes),
+    const command = new PutObjectCommand({
+      Bucket: this.bucket,
+      Key: path,
+      Body: Buffer.from(bytes),
+      ContentType: contentType,
     });
-    if (!response.ok) {
-      throw new Error(`Failed to upload snapshot (HTTP ${response.status}).`);
-    }
+    await this.client.send(command);
   }
 
   async getSignedDownloadUrl(path: string, expiresInSeconds: number = 3600): Promise<string> {
-    // A configured public bucket URL never expires and is ideal for cached
-    // manifests. Fall back to a presigned URL (7 days maximum) otherwise.
     const publicUrl = this.getPublicDownloadUrl(path);
     if (publicUrl) return publicUrl;
-    return this.presign("GET", path, expiresInSeconds);
+    const command = new GetObjectCommand({ Bucket: this.bucket, Key: path });
+    return getSignedUrl(this.client, command, {
+      expiresIn: Math.max(1, Math.min(Math.floor(expiresInSeconds), 604800)),
+    });
   }
 
   getPublicDownloadUrl(path: string): string | null {
@@ -277,17 +265,17 @@ export class S3StorageProvider implements StorageProvider {
   }
 
   async deleteFile(path: string): Promise<void> {
-    const response = await fetch(this.presign("DELETE", path, 300), {
-      method: "DELETE",
-    });
-    if (!response.ok) {
-      throw new Error(`Failed to delete S3 storage asset (HTTP ${response.status}).`);
-    }
+    const command = new DeleteObjectCommand({ Bucket: this.bucket, Key: path });
+    await this.client.send(command);
   }
 }
 
+export function isR2StorageEnabled(): boolean {
+  return env("R2_BUCKET_NAME").length > 0;
+}
+
 export function isS3StorageEnabled(): boolean {
-  return env("S3_BUCKET").length > 0;
+  return env("S3_BUCKET").length > 0 || isR2StorageEnabled();
 }
 
 let cachedProvider: StorageProvider | null = null;
@@ -305,6 +293,11 @@ export function getStorageProvider(): StorageProvider {
     env("S3_SECRET_ACCESS_KEY"),
     env("S3_PUBLIC_BASE_URL"),
     env("S3_REGION"),
+    env("R2_ACCOUNT_ID"),
+    env("R2_BUCKET_NAME"),
+    env("R2_ACCESS_KEY_ID"),
+    env("R2_SECRET_ACCESS_KEY"),
+    env("R2_PUBLIC_URL"),
   ].join("|");
 
   if (cachedProvider && cachedProviderKey === key) return cachedProvider;
@@ -324,8 +317,8 @@ export const defaultStorageProvider: StorageProvider = {
   get name() {
     return getStorageProvider().name;
   },
-  createSignedUploadUrl: (orgId, filename) =>
-    getStorageProvider().createSignedUploadUrl(orgId, filename),
+  createSignedUploadUrl: (orgId, filename, contentType) =>
+    getStorageProvider().createSignedUploadUrl(orgId, filename, contentType),
   uploadBytes: (path, bytes, contentType) =>
     getStorageProvider().uploadBytes(path, bytes, contentType),
   getSignedDownloadUrl: (path, expiresInSeconds) =>

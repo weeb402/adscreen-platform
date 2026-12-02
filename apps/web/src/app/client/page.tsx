@@ -11,6 +11,7 @@ import {
   type QueryIssue,
 } from "@/lib/db/saas-store";
 import { ClientPortalDashboard } from "@/components/client/ClientPortalDashboard";
+import { isR2UploadEnabled } from "@/lib/media/limits";
 
 export const metadata = {
   title: "Client Portal | AdScreen Platform",
@@ -205,6 +206,7 @@ export default async function ClientPage(props: {
         clientEmail={user.email || ""}
         isPreview={isSuperAdmin && isPreview}
         hasTutorialVideo={hasTutorialVideo}
+        r2UploadEnabled={isR2UploadEnabled()}
       />
     </>
   );

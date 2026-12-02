@@ -42,7 +42,8 @@ export async function POST(req: NextRequest) {
     }
     const signed = await getStorageProvider().createSignedUploadUrl(
       context.orgId,
-      metadata.value.filename
+      metadata.value.filename,
+      metadata.value.contentType
     );
 
     return NextResponse.json({

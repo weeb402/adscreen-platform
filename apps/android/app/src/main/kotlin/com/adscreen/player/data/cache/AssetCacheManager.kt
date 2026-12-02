@@ -31,6 +31,7 @@ class AssetCacheManager(
 ) {
     companion object {
         const val CACHE_SIZE_BYTES: Long = 500L * 1024 * 1024
+        const val LOW_STORAGE_FREE_BYTES: Long = 1536L * 1024 * 1024 // 1.5 GB
 
         /**
          * Manifest rows without a SHA-256 (common for portal uploads) are
@@ -270,6 +271,24 @@ class AssetCacheManager(
             if (!isActive) {
                 file.delete()
             }
+        }
+    }
+
+    /**
+     * When free internal storage drops below 1.5 GB, delete cached media not in
+     * the active manifest to keep playback reliable on low-storage devices.
+     */
+    fun pruneUnreferencedIfLowStorage(activeNames: Set<String>, minFreeBytes: Long = LOW_STORAGE_FREE_BYTES) {
+        val freeBytes = context.filesDir.usableSpace
+        if (freeBytes >= minFreeBytes) return
+        Log.w(
+            "AssetCacheManager",
+            "Low storage ${freeBytes / (1024 * 1024)} MB free; pruning non-active cached media"
+        )
+        pruneStale(activeNames)
+        // If still low, evict oldest non-protected files even if within cache quota.
+        if (context.filesDir.usableSpace < minFreeBytes) {
+            evictLru(activeNames, maxSizeBytes = 0L)
         }
     }
 

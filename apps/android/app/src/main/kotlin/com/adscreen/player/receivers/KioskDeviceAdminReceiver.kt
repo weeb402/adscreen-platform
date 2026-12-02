@@ -44,11 +44,8 @@ class KioskDeviceAdminReceiver : DeviceAdminReceiver() {
                 val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
                 val admin = ComponentName(context, KioskDeviceAdminReceiver::class.java)
                 if (!dpm.isDeviceOwnerApp(context.packageName)) return
-
-                dpm.setLockTaskPackages(admin, arrayOf(context.packageName))
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                    dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
-                }
+                // v1.6.2: Screen Pinning/Lock Task disabled by product decision.
+                dpm.setLockTaskPackages(admin, arrayOf())
                 dpm.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to apply device owner restrictions", e)

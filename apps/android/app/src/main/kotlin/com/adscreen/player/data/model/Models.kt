@@ -33,7 +33,9 @@ data class ManifestItem(
     @SerialName("duration_ms") val durationMs: Int = 10000,
     @SerialName("order_index") val orderIndex: Int = 0,
     @SerialName("fit_mode") val fitMode: String = "contain", // contain, cover
-    @SerialName("transition") val transition: String = "cut" // cut, fade
+    @SerialName("transition") val transition: String = "cut", // cut, fade
+    /** Local file path for USB/offline playback; bypasses cache lookup when set. */
+    @SerialName("local_path") val localPath: String? = null
 )
 
 @Serializable

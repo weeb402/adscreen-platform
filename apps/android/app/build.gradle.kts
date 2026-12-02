@@ -71,8 +71,8 @@ android {
         // Android 7.0 (API 24) is the oldest supported signage OS.
         minSdk = 24
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.6.1"
+        versionCode = 16
+        versionName = "1.6.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -193,6 +193,9 @@ dependencies {
 
     // Security
     implementation(libs.androidx.security.crypto)
+
+    // USB / SAF folder selection
+    implementation("androidx.documentfile:documentfile:1.0.1")
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

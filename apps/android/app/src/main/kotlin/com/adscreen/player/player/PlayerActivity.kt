@@ -208,6 +208,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var telemetryTracker: PlaybackTelemetryTracker
     private lateinit var connectivityStateStore: ConnectivityStateStore
     private lateinit var connectivityMonitor: ConnectivityMonitor
+    private lateinit var usbManager: com.adscreen.player.core.usb.UsbPlaylistManager
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -272,6 +273,39 @@ class PlayerActivity : ComponentActivity() {
     private val diagnosticGestureTimes = mutableListOf<Long>()
     private var diagnosticHideJob: Job? = null
 
+    // v1.6.2 USB Pendrive Mode
+    private val usbSettingsState = mutableStateOf(com.adscreen.player.core.usb.UsbPlaylistManager.UsbSettings())
+    private val usbCopyProgressState = mutableStateOf(com.adscreen.player.core.usb.UsbPlaylistManager.CopyProgress())
+    private val usbHasPlaylistState = mutableStateOf(false)
+    private val usbSafLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val ok = usbManager.importFromTreeUri(uri) { progress ->
+                    usbCopyProgressState.value = progress
+                }
+                usbHasPlaylistState.value = usbManager.hasUsbPlaylist()
+                if (ok) {
+                    withContext(Dispatchers.Main) {
+                        usbSettingsState.value = usbManager.setPlaybackSource(
+                            com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.USB
+                        )
+                        applyUsbModeToPlayer()
+                    }
+                }
+            }
+        }
+    }
+    private val usbStoragePermissionLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            lifecycleScope.launch(Dispatchers.IO) { scanUsbForImport("storage-permission-granted") }
+        }
+    }
+    private var usbRootsContentObserver: android.database.ContentObserver? = null
+
     // OTA update dialog
     private val availableUpdate = mutableStateOf<AvailableUpdate?>(null)
     private val updateDownloading = mutableStateOf(false)
@@ -317,6 +351,9 @@ class PlayerActivity : ComponentActivity() {
         kioskManager = KioskManager(applicationContext)
         appUpdateManager = AppUpdateManager(cacheDir, okHttpClient)
         wifiAutoConnector = WifiAutoConnector(applicationContext)
+        usbManager = com.adscreen.player.core.usb.UsbPlaylistManager(applicationContext)
+        usbSettingsState.value = usbManager.getSettings()
+        usbHasPlaylistState.value = usbManager.hasUsbPlaylist()
 
         // One player is reused for the whole playlist. Rebuilding ExoPlayer per
         // ad is the primary OOM source on 1-2 GB Android 7-9 signage boards.
@@ -330,7 +367,7 @@ class PlayerActivity : ComponentActivity() {
         acquirePlaybackWifiLock()
 
         Log.i(TAG, "OTA auto-update is commented out for manual version testing")
-        Log.i(TAG, "Screen pinning / Lock Task Mode is enabled for commercial handover")
+        Log.i(TAG, "Screen pinning / Lock Task Mode is disabled for v1.6.2")
 
         // Commercial panels frequently boot with the Wi-Fi radio switched off
         // and no one on site to open Settings. Reclaim it immediately and keep
@@ -383,6 +420,16 @@ class PlayerActivity : ComponentActivity() {
 
         if (isEnrolledState.value) {
             startPlaybackPipeline()
+        }
+
+        observeUsbEvents()
+        registerUsbRootsObserver()
+        ensureUsbStorageAccess(requestIfMissing = true)
+        lifecycleScope.launch(Dispatchers.IO) { scanUsbForImport("startup") }
+        if (usbSettingsState.value.playbackSource == com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.USB &&
+            usbManager.hasUsbPlaylist()
+        ) {
+            applyUsbModeToPlayer()
         }
 
         setContent {
@@ -526,12 +573,32 @@ class PlayerActivity : ComponentActivity() {
                             CornerTapTarget(Alignment.BottomEnd)
 
                             val diagnosticVisible by remember { diagnosticOverlayVisible }
+                            val usbProgress by remember { usbCopyProgressState }
+                            val usbSettings by remember { usbSettingsState }
+                            val usbHasPlaylist by remember { usbHasPlaylistState }
+                            UsbCopyProgressBanner(
+                                progress = usbProgress,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 12.dp)
+                            )
                             if (diagnosticVisible) {
-                                DiagnosticOverlay(
-                                    text = diagnosticSnapshot.value,
+                                DiagnosticHud(
+                                    snapshotText = diagnosticSnapshot.value,
+                                    usbSettings = usbSettings,
+                                    usbHasPlaylist = usbHasPlaylist,
+                                    onSourceChange = { onUsbSourceSelected(it) },
+                                    onSelectFolder = { usbSafLauncher.launch(null) },
+                                    onPhotoDurationChange = { ms -> updateUsbSettings { it.copy(photoDurationMs = ms) } },
+                                    onOrientationChange = { o -> updateUsbSettings { it.copy(orientation = o) } },
+                                    onFitModeChange = { f -> updateUsbSettings { it.copy(fitMode = f) } },
+                                    onTickerEnabledChange = { e -> updateUsbSettings { it.copy(tickerEnabled = e) } },
+                                    onTickerTextChange = { t -> updateUsbSettings { it.copy(tickerText = t) } },
+                                    onClose = { diagnosticOverlayVisible.value = false },
                                     modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .padding(top = 12.dp)
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 12.dp, end = 12.dp)
+                                        .widthIn(max = 420.dp)
                                 )
                             }
 
@@ -1048,6 +1115,9 @@ class PlayerActivity : ComponentActivity() {
             acquirePlaybackWifiLock()
         }
         updateWaitingLocks()
+        if (::usbManager.isInitialized) {
+            lifecycleScope.launch(Dispatchers.IO) { scanUsbForImport("resume") }
+        }
         if (isEnrolledState.value && activePlaylist.isEmpty()) {
             lastSyncDiagnostic.value = "Sync: checking manifest..."
             syncManifest(force = true)
@@ -1078,7 +1148,7 @@ class PlayerActivity : ComponentActivity() {
                 Log.w(TAG, "exitKiosk during recovery unlock failed", e)
             }
             try {
-                stopLockTask()
+                if (kioskManager.isKioskActive()) stopLockTask()
             } catch (_: Exception) {
                 // Not in lock task mode, or OEM rejected the call.
             }
@@ -1126,7 +1196,7 @@ class PlayerActivity : ComponentActivity() {
         } catch (_: Exception) {
         }
         try {
-            stopLockTask()
+            if (kioskManager.isKioskActive()) stopLockTask()
         } catch (_: Exception) {
         }
         isKioskActiveState.value = false
@@ -1217,7 +1287,7 @@ class PlayerActivity : ComponentActivity() {
         } catch (_: Exception) {
         }
         try {
-            stopLockTask()
+            if (kioskManager.isKioskActive()) stopLockTask()
         } catch (_: Exception) {
         }
         try {
@@ -1560,6 +1630,12 @@ class PlayerActivity : ComponentActivity() {
 
     private suspend fun performManifestSync(force: Boolean) {
         manifestSyncMutex.withLock {
+            if (isUsbModeActive()) {
+                withContext(Dispatchers.Main) {
+                    lastSyncDiagnostic.value = "Playback source: USB Pendrive Mode (cloud sync paused)"
+                }
+                return@withLock
+            }
             val serverUrl = keyStoreManager.getServerUrl()
             val deviceId = keyStoreManager.getDeviceId() ?: return@withLock
             val secret = keyStoreManager.getDeviceSecret() ?: return@withLock
@@ -1608,6 +1684,7 @@ class PlayerActivity : ComponentActivity() {
                     // on-device cache ceiling. Active playlist files are protected.
                     cacheManager.pruneStale(activeNames)
                     cacheManager.evictLru(activeNames, ANDROID_MEDIA_CACHE_LIMIT_BYTES)
+                    cacheManager.pruneUnreferencedIfLowStorage(activeNames)
 
                     val seenAssetIds = HashSet<String>()
                     val downloadItems = manifest.items.filter { item ->
@@ -1694,7 +1771,7 @@ class PlayerActivity : ComponentActivity() {
                                 if (playableNow.isNotEmpty()) {
                                     earlyPlaybackStarted = true
                                     withContext(Dispatchers.Main) {
-                                        if (activePlaylist.isEmpty()) {
+                                        if (!isUsbModeActive() && activePlaylist.isEmpty()) {
                                             activePlaylist.clear()
                                             activePlaylist.addAll(playableNow)
                                             applySyncAlignment(manifest, playableNow)
@@ -1716,6 +1793,7 @@ class PlayerActivity : ComponentActivity() {
                     // Enforce the 500 MB hard ceiling again after downloads.
                     cacheManager.pruneStale(activeNames)
                     cacheManager.evictLru(activeNames, ANDROID_MEDIA_CACHE_LIMIT_BYTES)
+                    cacheManager.pruneUnreferencedIfLowStorage(activeNames)
 
                     if (totalFiles > 0) {
                         if (failedDownloads == 0) {
@@ -1773,39 +1851,32 @@ class PlayerActivity : ComponentActivity() {
                     val playable = playableItems(manifest)
 
                     withContext(Dispatchers.Main) {
-                        activePlaylist.clear()
-                        activePlaylist.addAll(playable)
-                        applySyncAlignment(manifest, playable)
-                        isPausedState.value = manifest.paused
-                        updateTickerFromManifest(manifest)
-                        applyDisplaySettings(manifest)
-                        manifestStatus.value = when {
-                            manifest.items.isEmpty() -> "Server reports no ads assigned yet"
-                            playable.isEmpty() && failedDownloads > 0 ->
-                                "Download failed: ${lastDownloadError ?: "unknown error"} — retrying automatically"
-                            playable.isEmpty() -> "Decoding media — retrying every 10 seconds"
-                            else -> null
-                        }
-                        lastSyncDiagnostic.value = when {
-                            manifest.items.isEmpty() -> "Sync: HTTP 200 - 0 items"
-                            playable.isEmpty() && failedDownloads > 0 ->
-                                "Sync: ${lastDownloadError ?: "download failed"}"
-                            playable.isEmpty() -> "Sync: HTTP 200 - ${manifest.items.size} items, decoding"
-                            failedDownloads > 0 ->
-                                "Sync: HTTP 200 - ${playable.size} ready, $failedDownloads failed"
-                            else -> "Sync: HTTP 200 - ${playable.size} items ready"
+                        if (!isUsbModeActive()) {
+                            activePlaylist.clear()
+                            activePlaylist.addAll(playable)
+                            applySyncAlignment(manifest, playable)
+                            isPausedState.value = manifest.paused
+                            updateTickerFromManifest(manifest)
+                            applyDisplaySettings(manifest)
+                            manifestStatus.value = when {
+                                manifest.items.isEmpty() -> "Server reports no ads assigned yet"
+                                playable.isEmpty() && failedDownloads > 0 ->
+                                    "Download failed: ${lastDownloadError ?: "unknown error"} — retrying automatically"
+                                playable.isEmpty() -> "Decoding media — retrying every 10 seconds"
+                                else -> null
+                            }
+                            lastSyncDiagnostic.value = when {
+                                manifest.items.isEmpty() -> "Sync: HTTP 200 - 0 items"
+                                playable.isEmpty() && failedDownloads > 0 ->
+                                    "Sync: ${lastDownloadError ?: "download failed"}"
+                                playable.isEmpty() -> "Sync: HTTP 200 - ${manifest.items.size} items, decoding"
+                                failedDownloads > 0 ->
+                                    "Sync: HTTP 200 - ${playable.size} ready, $failedDownloads failed"
+                                else -> "Sync: HTTP 200 - ${playable.size} items ready"
+                            }
                         }
 
-                        // Respect remote kiosk lock state from the client portal.
-                        // The technician override deliberately wins so the
-                        // panel is never hidden by a heartbeat/manifest.
-                        if (manifest.kioskDesired && !technicianOverride) {
-                            if (!kioskManager.isKioskActive()) {
-                                kioskManager.enterKiosk(this@PlayerActivity)
-                            }
-                        } else if (!technicianOverride && kioskManager.isKioskActive()) {
-                            kioskManager.exitKiosk(this@PlayerActivity)
-                        }
+                        // Screen pinning is disabled in v1.6.2; keep kiosk desired state for telemetry only.
                         isKioskActiveState.value = kioskManager.isKioskActive()
                         updateWaitingLocks()
                     }
@@ -2179,10 +2250,6 @@ class PlayerActivity : ComponentActivity() {
         ).joinToString("\n")
         diagnosticOverlayVisible.value = true
         diagnosticHideJob?.cancel()
-        diagnosticHideJob = lifecycleScope.launch {
-            delay(10_000L)
-            diagnosticOverlayVisible.value = false
-        }
     }
 
     private fun handlePinSubmit(pin: String) {
@@ -2280,8 +2347,175 @@ class PlayerActivity : ComponentActivity() {
         )
     }
 
+    private fun isUsbModeActive(): Boolean =
+        usbSettingsState.value.playbackSource == com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.USB &&
+            usbManager.hasUsbPlaylist()
+
+    private fun observeUsbEvents() {
+        lifecycleScope.launch {
+            com.adscreen.player.core.usb.UsbMediaEventBus.events.collect { event ->
+                when (event) {
+                    is com.adscreen.player.core.usb.UsbMediaEvent.Mounted -> scanUsbForImport("mounted:${event.path}")
+                    is com.adscreen.player.core.usb.UsbMediaEvent.Unmounted -> {
+                        usbHasPlaylistState.value = usbManager.hasUsbPlaylist()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun registerUsbRootsObserver() {
+        if (usbRootsContentObserver != null) return
+        try {
+            val uri = android.provider.DocumentsContract.buildRootsUri("com.android.externalstorage.documents")
+            val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    lifecycleScope.launch(Dispatchers.IO) { scanUsbForImport("content-observer") }
+                }
+            }
+            contentResolver.registerContentObserver(uri, true, observer)
+            usbRootsContentObserver = observer
+        } catch (e: Exception) {
+            Log.w(TAG, "USB roots observer not registered", e)
+        }
+    }
+
+    private fun unregisterUsbRootsObserver() {
+        try {
+            usbRootsContentObserver?.let { contentResolver.unregisterContentObserver(it) }
+        } catch (_: Exception) {
+        } finally {
+            usbRootsContentObserver = null
+        }
+    }
+
+    private fun ensureUsbStorageAccess(requestIfMissing: Boolean) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                val hasAccess = android.os.Environment.isExternalStorageManager()
+                if (!hasAccess && requestIfMissing) {
+                    try {
+                        val intent = android.content.Intent(
+                            android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            android.net.Uri.parse("package:$packageName")
+                        )
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        try {
+                            startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Unable to open all-files access settings", e)
+                        }
+                    }
+                }
+            } else {
+                val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (!granted && requestIfMissing) {
+                    usbStoragePermissionLauncher.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "USB storage access check failed", e)
+        }
+    }
+
+    private suspend fun scanUsbForImport(reason: String) {
+        try {
+            Log.i(TAG, "USB scan triggered: $reason")
+            val imported = usbManager.scanAndImportFromMountedVolumes { progress ->
+                usbCopyProgressState.value = progress
+            }
+            usbHasPlaylistState.value = usbManager.hasUsbPlaylist()
+            if (imported) {
+                withContext(Dispatchers.Main) {
+                    usbSettingsState.value = usbManager.setPlaybackSource(
+                        com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.USB
+                    )
+                    applyUsbModeToPlayer()
+                }
+            } else if (isUsbModeActive()) {
+                withContext(Dispatchers.Main) { applyUsbModeToPlayer() }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "USB scan failed ($reason)", e)
+            usbCopyProgressState.value = com.adscreen.player.core.usb.UsbPlaylistManager.CopyProgress(
+                error = e.message ?: "USB scan failed"
+            )
+        }
+    }
+
+    private fun applyUsbModeToPlayer() {
+        val settings = usbManager.getSettings()
+        usbSettingsState.value = settings
+        usbHasPlaylistState.value = usbManager.hasUsbPlaylist()
+        applyUsbOrientation(settings.orientation)
+        if (settings.playbackSource == com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.USB &&
+            usbManager.hasUsbPlaylist()
+        ) {
+            val items = usbManager.getUsbPlaylist()
+            activePlaylist.clear()
+            activePlaylist.addAll(items)
+            currentItemIndex.intValue = 0
+            currentItemStartOffsetMs.value = 0L
+            isPausedState.value = false
+            tickerState.value = if (settings.tickerEnabled && settings.tickerText.isNotBlank()) {
+                TickerConfig(enabled = true, text = settings.tickerText)
+            } else {
+                TickerConfig()
+            }
+            manifestStatus.value = "USB Pendrive Mode — ${items.size} local ad(s)"
+            lastSyncDiagnostic.value = "Playback source: USB Pendrive Mode"
+        }
+    }
+
+    private fun applyCloudModeToPlayer() {
+        val settings = usbManager.setPlaybackSource(
+            com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.CLOUD
+        )
+        usbSettingsState.value = settings
+        tickerState.value = loadCachedTicker()
+        manifestStatus.value = "Cloud Mode — syncing..."
+        lastSyncDiagnostic.value = "Playback source: Cloud Mode"
+        lifecycleScope.launch(Dispatchers.IO) {
+            if (isEnrolledState.value) syncManifest(force = true)
+        }
+    }
+
+    private fun applyUsbOrientation(mode: com.adscreen.player.core.usb.UsbPlaylistManager.OrientationMode) {
+        requestedOrientation = when (mode) {
+            com.adscreen.player.core.usb.UsbPlaylistManager.OrientationMode.LANDSCAPE ->
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            com.adscreen.player.core.usb.UsbPlaylistManager.OrientationMode.PORTRAIT ->
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    private fun onUsbSourceSelected(source: com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource) {
+        if (source == com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.USB) {
+            if (usbManager.hasUsbPlaylist()) {
+                usbManager.setPlaybackSource(source)
+                applyUsbModeToPlayer()
+            } else {
+                usbCopyProgressState.value = com.adscreen.player.core.usb.UsbPlaylistManager.CopyProgress(
+                    error = "No USB playlist found. Insert pendrive or select folder."
+                )
+            }
+        } else {
+            applyCloudModeToPlayer()
+        }
+    }
+
+    private fun updateUsbSettings(transform: (com.adscreen.player.core.usb.UsbPlaylistManager.UsbSettings) -> com.adscreen.player.core.usb.UsbPlaylistManager.UsbSettings) {
+        usbSettingsState.value = usbManager.updateSettings(transform)
+        if (isUsbModeActive()) applyUsbModeToPlayer()
+    }
+
     override fun onDestroy() {
         try {
+            unregisterUsbRootsObserver()
             if (::wifiAutoConnector.isInitialized) {
                 wifiAutoConnector.stopWatchdog()
             }
@@ -2363,7 +2597,8 @@ fun PlayerItemView(
 
     when (item.type) {
         "video" -> {
-            val cachedFile = cacheManager.getLocalFile(item.sha256, item.mediaId)
+            val cachedFile = item.localPath?.let { java.io.File(it).takeIf { f -> f.exists() } }
+                ?: cacheManager.getLocalFile(item.sha256, item.mediaId)
 
             if (cachedFile == null) {
                 // Not cached yet: never stream. Skip so the playlist stays
@@ -2560,7 +2795,8 @@ fun PlayerItemView(
         }
 
         "image" -> {
-            val cachedFile = cacheManager.getLocalFile(item.sha256, item.mediaId)
+            val cachedFile = item.localPath?.let { java.io.File(it).takeIf { f -> f.exists() } }
+                ?: cacheManager.getLocalFile(item.sha256, item.mediaId)
 
             if (cachedFile == null) {
                 LaunchedEffect(item.id) {
@@ -3314,21 +3550,154 @@ fun TickerBar(config: TickerConfig, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun DiagnosticOverlay(text: String, modifier: Modifier = Modifier) {
+fun UsbCopyProgressBanner(
+    progress: com.adscreen.player.core.usb.UsbPlaylistManager.CopyProgress,
+    modifier: Modifier = Modifier
+) {
+    val text = progress.bannerText ?: return
+    val bg = when {
+        progress.error != null -> Color(0xCC7F1D1D)
+        progress.completed -> Color(0xCC14532D)
+        else -> Color(0xCC1E3A8A)
+    }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(10.dp),
-        color = Color(0xE6000000),
+        color = bg,
         contentColor = Color.White,
         shadowElevation = 8.dp
     ) {
         Text(
             text = text,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            fontWeight = FontWeight.Medium
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
         )
+    }
+}
+
+@Composable
+fun DiagnosticHud(
+    snapshotText: String,
+    usbSettings: com.adscreen.player.core.usb.UsbPlaylistManager.UsbSettings,
+    usbHasPlaylist: Boolean,
+    onSourceChange: (com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource) -> Unit,
+    onSelectFolder: () -> Unit,
+    onPhotoDurationChange: (Long) -> Unit,
+    onOrientationChange: (com.adscreen.player.core.usb.UsbPlaylistManager.OrientationMode) -> Unit,
+    onFitModeChange: (com.adscreen.player.core.usb.UsbPlaylistManager.FitMode) -> Unit,
+    onTickerEnabledChange: (Boolean) -> Unit,
+    onTickerTextChange: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xF2000000),
+        contentColor = Color.White,
+        shadowElevation = 10.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(14.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Diagnostic HUD", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                TextButton(onClick = onClose) { Text("Close", color = Color.White) }
+            }
+            Text(snapshotText, fontSize = 12.sp, lineHeight = 16.sp)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Playback Source", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HudChoiceButton(
+                    label = "Cloud Mode",
+                    selected = usbSettings.playbackSource == com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.CLOUD,
+                    onClick = { onSourceChange(com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.CLOUD) }
+                )
+                HudChoiceButton(
+                    label = "USB Pendrive Mode",
+                    selected = usbSettings.playbackSource == com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.USB,
+                    onClick = { onSourceChange(com.adscreen.player.core.usb.UsbPlaylistManager.PlaybackSource.USB) }
+                )
+            }
+            Text(
+                if (usbHasPlaylist) "USB playlist: ready" else "USB playlist: not found",
+                fontSize = 11.sp,
+                color = if (usbHasPlaylist) Color(0xFF86EFAC) else Color(0xFFFCA5A5)
+            )
+            androidx.compose.material3.OutlinedButton(onClick = onSelectFolder) {
+                Text("Select USB Folder")
+            }
+
+            Text("Offline USB Settings", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Photo Slide Duration", fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                com.adscreen.player.core.usb.UsbPlaylistManager.PHOTO_DURATION_OPTIONS.forEach { ms ->
+                    HudChoiceButton(
+                        label = "${ms / 1000}s",
+                        selected = usbSettings.photoDurationMs == ms,
+                        onClick = { onPhotoDurationChange(ms) }
+                    )
+                }
+            }
+            Text("Orientation", fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                HudChoiceButton("Portrait", usbSettings.orientation == com.adscreen.player.core.usb.UsbPlaylistManager.OrientationMode.PORTRAIT) {
+                    onOrientationChange(com.adscreen.player.core.usb.UsbPlaylistManager.OrientationMode.PORTRAIT)
+                }
+                HudChoiceButton("Landscape", usbSettings.orientation == com.adscreen.player.core.usb.UsbPlaylistManager.OrientationMode.LANDSCAPE) {
+                    onOrientationChange(com.adscreen.player.core.usb.UsbPlaylistManager.OrientationMode.LANDSCAPE)
+                }
+            }
+            Text("Fit Mode", fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                HudChoiceButton("Fit", usbSettings.fitMode == com.adscreen.player.core.usb.UsbPlaylistManager.FitMode.FIT) {
+                    onFitModeChange(com.adscreen.player.core.usb.UsbPlaylistManager.FitMode.FIT)
+                }
+                HudChoiceButton("Fill", usbSettings.fitMode == com.adscreen.player.core.usb.UsbPlaylistManager.FitMode.FILL) {
+                    onFitModeChange(com.adscreen.player.core.usb.UsbPlaylistManager.FitMode.FILL)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Ticker Message", fontSize = 12.sp)
+                androidx.compose.material3.Switch(
+                    checked = usbSettings.tickerEnabled,
+                    onCheckedChange = onTickerEnabledChange
+                )
+            }
+            androidx.compose.material3.OutlinedTextField(
+                value = usbSettings.tickerText,
+                onValueChange = onTickerTextChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Ticker text") }
+            )
+        }
+    }
+}
+
+@Composable
+private fun HudChoiceButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    androidx.compose.material3.Button(
+        onClick = onClick,
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = if (selected) Color(0xFF2563EB) else Color(0xFF374151),
+            contentColor = Color.White
+        ),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(label, fontSize = 11.sp)
     }
 }
 

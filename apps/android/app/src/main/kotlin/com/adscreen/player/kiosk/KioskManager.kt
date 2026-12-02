@@ -79,66 +79,25 @@ class KioskManager(private val context: Context) {
     }
 
     /**
-     * Enters full kiosk lock task mode.
+     * v1.6.2: Screen pinning / Lock Task Mode is intentionally disabled.
+     * Keep the screen awake and fullscreen behavior; never call startLockTask().
      */
     fun enterKiosk(activity: Activity): Boolean {
-        if (isCrashLoopSafetyTriggered()) {
-            return false
-        }
-
-        // Keep screen on
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-
-        val capability = detectCapability()
-        if (capability == KioskCapability.DEVICE_OWNER) {
-            try {
-                KioskDeviceAdminReceiver.applyDeviceOwnerRestrictions(context)
-
-                // Disable keyguard (lock screen) and status bar / notification shade
-                dpm.setKeyguardDisabled(adminComponent, true)
-                dpm.setStatusBarDisabled(adminComponent, true)
-
-                // Set persistent preferred activity for Home (launcher replacement)
-                val filter = IntentFilter(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_HOME)
-                    addCategory(Intent.CATEGORY_DEFAULT)
-                }
-                val homeActivityComponent = ComponentName(context, activity::class.java)
-                dpm.addPersistentPreferredActivity(adminComponent, filter, homeActivityComponent)
-
-                activity.startLockTask()
-                return true
-            } catch (e: Exception) {
-                try { activity.startLockTask() } catch (_: Exception) {}
-                return false
-            }
-        } else {
-            // Standard screen pinning (shows system confirmation dialog)
-            try {
-                activity.startLockTask()
-                return true
-            } catch (e: Exception) {
-                return false
-            }
-        }
+        return false
     }
 
     /**
-     * Exits kiosk mode.
+     * v1.6.2: Screen pinning disabled; keep exit as a safe no-op.
      */
     fun exitKiosk(activity: Activity): Boolean {
         try {
-            activity.stopLockTask()
-
-            if (detectCapability() == KioskCapability.DEVICE_OWNER) {
-                dpm.setKeyguardDisabled(adminComponent, false)
-                dpm.setStatusBarDisabled(adminComponent, false)
-                dpm.clearPackagePersistentPreferredActivities(adminComponent, context.packageName)
+            if (am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) {
+                activity.stopLockTask()
             }
-            return true
-        } catch (e: Exception) {
-            return false
+        } catch (_: Exception) {
         }
+        return true
     }
 
     companion object {

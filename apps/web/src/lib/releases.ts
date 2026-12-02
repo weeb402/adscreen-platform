@@ -82,10 +82,37 @@ export function prependRelease(
 
 export const ANDROID_RELEASES: AndroidRelease[] = [
   defineRelease({
+    version: "1.6.2",
+    versionCode: 16,
+    releaseDate: "2026-12-01",
+    badge: "Latest • Recommended",
+    buildType: "Signed Release (R8 Hardened)",
+    bestFor:
+      "Offline-first standees that can play ads from a USB pendrive with plug-in/copy/plug-out, while cloud uploads support large R2 media and Screen Pinning stays disabled.",
+    highlights: [
+      "USB Pendrive Mode: detects removable USB on insert/startup, copies /adscreen or supported root media (.mp4/.jpg/.jpeg/.png/.webp) alphabetically into filesDir/usb_playlist/ with atomic .tmp writes, shows copy progress, and loops locally after unplug/reboot.",
+      "5-tap diagnostic HUD adds Playback Source toggle (Cloud/USB), Select USB Folder SAF fallback, and persisted offline settings: Photo Slide Duration, Orientation, Fit Mode, and Ticker Message.",
+      "Screen Pinning/Lock Task is disabled in v1.6.2; fullscreen immersive mode, FLAG_KEEP_SCREEN_ON, BOOT_COMPLETED auto-start, and diagnostic HUD remain active.",
+      "Web uploads support direct presigned PUT to Cloudflare R2 when configured (100 MB video / 15 MB image, MOV supported), with Supabase Storage 50 MB fallback when R2 env vars are unset.",
+      "Android downloads use OkHttp connect 30s/read 180s/write 180s, atomic .tmp writes, and low-storage cleanup for cached media not in the active manifest when free internal storage drops below 1.5 GB.",
+    ],
+    improvementsOverPrevious: [
+      "Adds offline USB playback so standees can run 24/7 without internet by copying ads locally and persisting the playlist across reboot and pendrive removal.",
+      "Removes Screen Pinning / Lock Task prompts while preserving commercial fullscreen behavior and remote diagnostics.",
+      "Raises upload capacity for large creative files via R2 presigned uploads and makes Android large-file downloads more resilient on slow connections.",
+    ],
+    sizeBytes: 3941675,
+    sha256: "28b3c45eb8e121366e6511c7e6f0ad4ea99cddc99f0562833a7c0aa73496d2b1",
+    downloadAvailable: true,
+    filterTags: ["latest", "ota", "sync"],
+    installNote:
+      "Signed with the production release key (b250d635…). Screen Pinning/Lock Task is OFF in v1.6.2. OTA updates remain intentionally disabled for controlled rollout.",
+  }),
+  defineRelease({
     version: "1.6.1",
     versionCode: 15,
     releaseDate: "2026-11-30",
-    badge: "Latest • Recommended",
+    badge: "Stable",
     buildType: "Signed Release (R8 Hardened)",
     bestFor:
       "Commercial standees that must report live playback truthfully, count verified plays exactly, and stay visible in /client and /admin even when firmware reports Wi-Fi incompletely.",
@@ -107,7 +134,7 @@ export const ANDROID_RELEASES: AndroidRelease[] = [
     sizeBytes: 3908442,
     sha256: "c0e3909f1123b3a09274f98ed531bad674a292fc2bd236bc153e770bce633aa5",
     downloadAvailable: true,
-    filterTags: ["latest", "ota", "sync"],
+    filterTags: ["ota", "sync"],
     installNote:
       "Signed with the production release key (b250d635…) so Device Owner screens update silently in place. OTA updates remain paused for controlled rollout; Lock Task/Screen Pinning is enabled.",
   }),
