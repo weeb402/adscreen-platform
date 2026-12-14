@@ -117,23 +117,24 @@ jobs:
         run: chmod +x gradlew
 
       - name: Prepare release signing keystore
+        id: signing
         run: |
           set -euo pipefail
           if [ -z "${ADSCREEN_KEYSTORE_BASE64:-}" ]; then
-            echo "ADSCREEN_KEYSTORE_BASE64 secret is required for signed release builds." >&2
-            exit 1
+            echo "ADSCREEN_KEYSTORE_BASE64 not configured — skipping cloud APK signing (signed locally)"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           mkdir -p "$RUNNER_TEMP/adscreen-signing"
           printf '%s' "$ADSCREEN_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/adscreen-signing/release.jks"
           chmod 600 "$RUNNER_TEMP/adscreen-signing/release.jks"
           echo "ADSCREEN_KEYSTORE_FILE=$RUNNER_TEMP/adscreen-signing/release.jks" >> "$GITHUB_ENV"
+          echo "configured=true" >> "$GITHUB_OUTPUT"
         env:
           ADSCREEN_KEYSTORE_BASE64: ${{ secrets.ADSCREEN_KEYSTORE_BASE64 }}
-          ADSCREEN_KEYSTORE_PASSWORD: ${{ secrets.ADSCREEN_KEYSTORE_PASSWORD }}
-          ADSCREEN_KEY_ALIAS: ${{ secrets.ADSCREEN_KEY_ALIAS }}
-          ADSCREEN_KEY_PASSWORD: ${{ secrets.ADSCREEN_KEY_PASSWORD }}
 
       - name: Build Signed Release APK
+        if: steps.signing.outputs.configured == 'true'
         run: ./gradlew assembleRelease
         env:
           ADSCREEN_SERVER_URL: https://adscreen-web.vercel.app
@@ -142,6 +143,7 @@ jobs:
           ADSCREEN_KEY_PASSWORD: ${{ secrets.ADSCREEN_KEY_PASSWORD }}
 
       - name: Verify Release APK Certificate
+        if: steps.signing.outputs.configured == 'true'
         run: |
           set -euo pipefail
           APK_PATH=app/build/outputs/apk/release/app-release.apk
@@ -181,11 +183,41 @@ jobs:
           echo "Release APK certificate verified ($EXPECTED_FINGERPRINT)."
 
       - name: Upload Release APK Artifact
+        if: steps.signing.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: adscreen-player-release-apk
           path: apps/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+  landing-ci:
+    name: Landing Page Verification (Lint, Typecheck, Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/landing
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/landing/package-lock.json
+
+      - name: Install dependencies from committed lockfile
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
 
   database-ci:
     name: Database Schema & RLS Test
