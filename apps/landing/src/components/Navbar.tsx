@@ -56,15 +56,25 @@ export function Navbar() {
 
             {/* Desktop Navigation Links */}
             <div className="hidden md:flex items-center gap-6">
-              {content.nav.links.map((link) => (
-                <a
-                  key={link.href}
-                  href={link.href}
-                  className="text-sm font-semibold text-ink hover:text-red transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red rounded px-1"
-                >
-                  {link.label}
-                </a>
-              ))}
+              {content.nav.links.map((link) =>
+                link.href.startsWith("/") ? (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className="text-sm font-semibold text-ink hover:text-red transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red rounded px-1"
+                  >
+                    {link.label}
+                  </Link>
+                ) : (
+                  <a
+                    key={link.href}
+                    href={link.href}
+                    className="text-sm font-semibold text-ink hover:text-red transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red rounded px-1"
+                  >
+                    {link.label}
+                  </a>
+                )
+              )}
 
               {showAuthLinks && (
                 <a
@@ -134,18 +144,33 @@ export function Navbar() {
                   exit={{ opacity: 0, x: -16 }}
                   transition={{ delay: 0.08 * idx, duration: 0.4 }}
                 >
-                  <a
-                    href={link.href}
-                    onClick={() => setIsOpen(false)}
-                    className={`font-headline font-black uppercase tracking-tight block transition-colors ${
-                      link.isCta
-                        ? "text-red text-3xl sm:text-4xl mt-4 inline-flex items-center gap-3"
-                        : "text-white hover:text-red text-3xl sm:text-4xl"
-                    }`}
-                  >
-                    <span>{link.label}</span>
-                    {link.isCta && <ArrowRight className="w-6 h-6" />}
-                  </a>
+                  {link.href.startsWith("/") ? (
+                    <Link
+                      href={link.href}
+                      onClick={() => setIsOpen(false)}
+                      className={`font-headline font-black uppercase tracking-tight block transition-colors ${
+                        link.isCta
+                          ? "text-red text-3xl sm:text-4xl mt-4 inline-flex items-center gap-3"
+                          : "text-white hover:text-red text-3xl sm:text-4xl"
+                      }`}
+                    >
+                      <span>{link.label}</span>
+                      {link.isCta && <ArrowRight className="w-6 h-6" />}
+                    </Link>
+                  ) : (
+                    <a
+                      href={link.href}
+                      onClick={() => setIsOpen(false)}
+                      className={`font-headline font-black uppercase tracking-tight block transition-colors ${
+                        link.isCta
+                          ? "text-red text-3xl sm:text-4xl mt-4 inline-flex items-center gap-3"
+                          : "text-white hover:text-red text-3xl sm:text-4xl"
+                      }`}
+                    >
+                      <span>{link.label}</span>
+                      {link.isCta && <ArrowRight className="w-6 h-6" />}
+                    </a>
+                  )}
                 </motion.div>
               ))}
             </div>

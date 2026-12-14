@@ -1,7 +1,9 @@
-/**
- * Clamped linear interpolation for synchronous scroll-scrubbed MotionValues.
- * Using callback transforms avoids Chromium/Motion ScrollTimeline sticky opacity desync.
- */
+export const CATALOGUE_EASE = [0.22, 1, 0.36, 1] as const;
+export const CATALOGUE_EASE_CSS = "cubic-bezier(0.22, 1, 0.36, 1)";
+export const CATALOGUE_DURATION = 0.7;
+export const CATALOGUE_HOVER_DURATION = 0.2;
+export const CATALOGUE_STAGGER = 0.075;
+
 export function lerpRange(
   value: number,
   inMin: number,

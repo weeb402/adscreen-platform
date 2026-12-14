@@ -6,6 +6,7 @@ import { HeroSection } from "@/components/HeroSection";
 import { ScrollStackSection } from "@/components/ScrollStackSection";
 import { FullBleedSection } from "@/components/FullBleedSection";
 import { FactsSection } from "@/components/FactsSection";
+import { CatalogueTeaserSection } from "@/components/CatalogueTeaserSection";
 import { MarqueeSection } from "@/components/MarqueeSection";
 import { HonestLimitsStrip } from "@/components/HonestLimitsStrip";
 import { DownloadSection } from "@/components/DownloadSection";
@@ -39,7 +40,10 @@ export default function LandingPage() {
         {/* 4. Facts Band (Centred red title/subtitle, 3 giant red numerals) */}
         <FactsSection />
 
-        {/* 5. Marquee + Scattered Words */}
+        {/* 5. Commercial Hardware Catalogue Teaser (Dewanji Smart Home Jaipur) */}
+        <CatalogueTeaserSection />
+
+        {/* 6. Marquee + Scattered Words */}
         <MarqueeSection />
 
         {/* 6. Honest Limits Strip (Transparent hardware/network facts) */}

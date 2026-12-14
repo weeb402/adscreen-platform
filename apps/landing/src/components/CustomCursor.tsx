@@ -1,18 +1,17 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { motion, useMotionValue, useSpring } from "motion/react";
 import { useMotionPreference } from "@/context/MotionContext";
 
 export function CustomCursor() {
-  const containerRef = useRef<HTMLDivElement>(null);
   const { motionMode } = useMotionPreference();
-  const visibleRef = useRef(false);
+  const [visible, setVisible] = useState(false);
+  const enabledRef = useRef(false);
 
   const mouseX = useMotionValue(-100);
   const mouseY = useMotionValue(-100);
 
-  // Smooth spring dot without mix-blend-difference GPU readback lag
   const springConfig = { damping: 28, stiffness: 420 };
   const cursorX = useSpring(mouseX, springConfig);
   const cursorY = useSpring(mouseY, springConfig);
@@ -22,27 +21,23 @@ export function CustomCursor() {
 
     const isFinePointer = window.matchMedia("(pointer: fine)").matches;
     if (!isFinePointer) return;
+    enabledRef.current = true;
 
     const handleMouseMove = (e: MouseEvent) => {
       mouseX.set(e.clientX);
       mouseY.set(e.clientY);
-      if (!visibleRef.current && containerRef.current) {
-        visibleRef.current = true;
-        containerRef.current.style.opacity = "1";
-      }
+      setVisible(true);
     };
 
     const handleMouseLeave = () => {
-      visibleRef.current = false;
-      if (containerRef.current) {
-        containerRef.current.style.opacity = "0";
-      }
+      setVisible(false);
     };
 
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
     document.addEventListener("mouseleave", handleMouseLeave);
 
     return () => {
+      enabledRef.current = false;
       window.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseleave", handleMouseLeave);
     };
@@ -52,16 +47,21 @@ export function CustomCursor() {
 
   return (
     <motion.div
-      ref={containerRef}
       style={{
         x: cursorX,
         y: cursorY,
         translateX: "-50%",
         translateY: "-50%",
-        opacity: 0,
       }}
-      className="fixed top-0 left-0 pointer-events-none z-[9999] w-3.5 h-3.5 rounded-full bg-red/85 ring-2 ring-white/80 shadow-sm will-change-transform hidden md:block transition-opacity duration-150"
+      animate={{
+        opacity: visible ? 1 : 0,
+        scale: visible ? 1 : 0.6,
+      }}
+      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      className="fixed top-0 left-0 pointer-events-none z-[9999] hidden md:flex items-center justify-center will-change-transform"
       aria-hidden="true"
-    />
+    >
+      <span className="w-3 h-3 rounded-full bg-red/85 ring-2 ring-white/80" />
+    </motion.div>
   );
 }
