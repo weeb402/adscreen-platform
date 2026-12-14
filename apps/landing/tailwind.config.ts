@@ -14,10 +14,13 @@ const config: Config = {
         red: {
           DEFAULT: "var(--red)",
           dark: "var(--red-dark)",
+          light: "var(--red-on-dark)",
         },
-        white: "var(--white)",
+        white: "rgb(var(--white-rgb) / <alpha-value>)",
+        paper: "var(--paper)",
+        mist: "var(--mist)",
         black: "var(--black)",
-        ink: "var(--ink)",
+        ink: "rgb(var(--ink-rgb) / <alpha-value>)",
       },
       fontFamily: {
         headline: ["var(--font-archivo)", "sans-serif"],

@@ -5,9 +5,23 @@
 :root {
   --red: #D60002;
   --red-dark: #B00002;
+  --red-on-dark: #FF5252;
   --white: #FFFFFF;
+  --white-rgb: 255 255 255;
+  --paper: #FFFFFF;
+  --mist: #EEF0F2;
   --black: #000000;
-  --ink: #111111;
+  --ink: #0B0B0B;
+  --ink-rgb: 11 11 11;
+}
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }
 
 html {
@@ -104,4 +118,24 @@ html[data-motion="reduced"] .motion-float {
 html[data-motion="reduced"] .animate-marquee,
 html[data-motion="reduced"] .animate-marquee-reverse {
   animation-play-state: paused !important;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body {
+    background: #ffffff !important;
+  }
+
+  section {
+    break-inside: avoid-page;
+  }
 }

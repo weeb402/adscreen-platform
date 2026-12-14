@@ -13,6 +13,7 @@ export function Footer() {
       links: [
         { label: "Features", href: "#features" },
         { label: "How it works", href: "#how-it-works" },
+        { label: "Hardware Catalogue", href: "/catalogue" },
         { label: "Download APK", href: "#download" },
         { label: "Sign in", href: `${APP_URL}/login` },
         { label: "Create account", href: `${APP_URL}/signup` },

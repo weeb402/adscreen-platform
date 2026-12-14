@@ -84,6 +84,7 @@ export const contentEn: LandingContent = {
     links: [
       { label: "Features", href: "#features" },
       { label: "How it works", href: "#how-it-works" },
+      { label: "Catalogue", href: "/catalogue" },
       { label: "Download", href: "#download" },
     ],
     signIn: {
