@@ -60,6 +60,7 @@ export function ModelSection({
   const isReduced = motionMode === "reduced";
 
   const [sizeIndex, setSizeIndex] = useState(0);
+  const [showDetails, setShowDetails] = useState(false);
   const [showAllFeatures, setShowAllFeatures] = useState(false);
   const [showCompareTable, setShowCompareTable] = useState(false);
 
@@ -105,6 +106,31 @@ export function ModelSection({
       <p className="mt-2.5 text-[16px] lg:text-[17px] leading-[1.55] text-ink/80 max-w-2xl">
         {product.subtitle} {product.description}
       </p>
+
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={() => onOpenQuote(product, activeModel)}
+          className="h-11 px-6 rounded-full bg-red text-white text-[14px] md:text-[13px] font-medium uppercase tracking-[0.1em] hover:bg-[#b50002] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+        >
+          Request quote
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowDetails((prev) => !prev)}
+          aria-expanded={showDetails}
+          aria-controls={`${product.slug}-details`}
+          className="h-11 px-5 rounded-full bg-mist text-ink text-[14px] md:text-[13px] font-medium uppercase tracking-[0.08em] inline-flex items-center gap-1.5 hover:bg-ink hover:text-white transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red"
+        >
+          <span>{showDetails ? "Hide details" : "Check details"}</span>
+          {showDetails ? (
+            <ChevronUp className="w-4 h-4" />
+          ) : (
+            <ChevronDown className="w-4 h-4" />
+          )}
+        </button>
+      </div>
     </div>
   );
 
@@ -198,14 +224,6 @@ export function ModelSection({
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => onOpenQuote(product, activeModel)}
-            className="h-11 px-6 rounded-full bg-red text-white text-[14px] md:text-[13px] font-medium uppercase tracking-[0.1em] hover:bg-[#b50002] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-          >
-            Request quote
-          </button>
-
-          <button
-            type="button"
             onClick={() => setShowCompareTable((prev) => !prev)}
             aria-expanded={showCompareTable}
             className="h-11 px-5 rounded-full bg-mist text-ink text-[14px] md:text-[13px] font-medium inline-flex items-center gap-1.5 hover:bg-ink hover:text-white transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red"
@@ -236,6 +254,23 @@ export function ModelSection({
     </div>
   );
 
+  const collapsibleDetails = (
+    <AnimatePresence initial={false}>
+      {showDetails && (
+        <motion.div
+          id={`${product.slug}-details`}
+          initial={isReduced ? { opacity: 1 } : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={isReduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+          transition={{ duration: isReduced ? 0 : 0.25, ease: CATALOGUE_EASE }}
+          className="pt-2"
+        >
+          {featuresAndSpecsBlock}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
   return (
     <section
       id={product.slug}
@@ -252,9 +287,9 @@ export function ModelSection({
 
       <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
         {isVideoWall ? (
-          /* Layout 2: Full-bleed wide image band for Video Wall above compact 2-col details */
-          <div className="space-y-6">
-            <div className="relative w-full max-w-[920px] mx-auto aspect-[16/9] rounded-2xl bg-mist overflow-hidden">
+          /* Layout 2: Full-bleed wide image band for Video Wall above compact details */
+          <div className="space-y-6 max-w-[920px] mx-auto">
+            <div className="relative w-full aspect-[16/9] rounded-2xl bg-mist overflow-hidden">
               <span className="absolute top-4 left-4 z-10 px-3 py-1 rounded-full bg-paper border border-ink/10 text-xs font-medium text-ink shadow-xs">
                 {activeModel}
               </span>
@@ -268,18 +303,22 @@ export function ModelSection({
               />
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
-              <div className="lg:col-span-5">{headerBlock}</div>
-              <div className="lg:col-span-7">{featuresAndSpecsBlock}</div>
+            <div className="space-y-4">
+              {headerBlock}
+              {collapsibleDetails}
             </div>
           </div>
         ) : (
           /* Layout 1 (Alternating Sticky) & Layout 3 (Compact Horizontal for Kiosk/Counter units) */
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-start">
+          <div
+            className={`grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 ${
+              showDetails ? "items-start" : "items-start lg:items-center"
+            }`}
+          >
             <div
               className={`lg:col-span-5 ${
                 imageOnRight ? "lg:order-2" : "lg:order-1"
-              } ${isCompact ? "" : "lg:sticky lg:top-20"}`}
+              } ${isCompact || !showDetails ? "" : "lg:sticky lg:top-20"}`}
             >
               <div
                 className={`relative w-full ${imageDims.aspectClass} ${
@@ -322,7 +361,7 @@ export function ModelSection({
               }`}
             >
               {headerBlock}
-              {featuresAndSpecsBlock}
+              {collapsibleDetails}
             </div>
           </div>
         )}
